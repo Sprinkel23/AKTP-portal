@@ -48,10 +48,11 @@ const REPORT_LIST = [
   { id: "absent_students", label: "4. Absent Student Report" },
   { id: "overall_attendance_percentage", label: "5. Overall Attendance Percentage Report" },
   { id: "examination_timetable", label: "6. Examination Timetable" },
-  { id: "examination_results", label: "7. Examination Results" },
-  { id: "individual_marks_card", label: "8. Individual Marks Card (PDF)", pdfOnly: true },
-  { id: "class_wise_performance", label: "9. Class-wise Performance" },
-  { id: "teacher_report", label: "10. Teacher Report" },
+  { id: "examination_results", label: "7. Subject-wise Examination Results" },
+  { id: "overall_student_results", label: "8. Standard Overall Student Result Ledger (Seal & Rank)" },
+  { id: "individual_marks_card", label: "9. Individual Marks Card (PDF)", pdfOnly: true },
+  { id: "class_wise_performance", label: "10. Class-wise Performance" },
+  { id: "teacher_report", label: "11. Teacher Report" },
 ];
 
 export default function AdminPortal() {

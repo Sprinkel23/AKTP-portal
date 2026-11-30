@@ -65,7 +65,7 @@ from app.services.notifications import (
     gateway_status_summary,
     send_notification,
 )
-from app.services.pdf_generator import generate_branded_table_pdf, generate_fee_receipt_pdf, generate_question_paper_pdf, generate_salary_slip_pdf
+from app.services.pdf_generator import generate_branded_table_pdf, generate_fee_receipt_pdf, generate_overall_result_sheet_pdf, generate_question_paper_pdf, generate_salary_slip_pdf, result_division
 
 router = APIRouter(
     prefix="/api/teacher",
@@ -400,38 +400,46 @@ def teacher_overall_results_pdf(
                 "student": m.student,
                 "obtained": 0.0,
                 "max": 0.0,
+                "any_fail": False,
                 "subjects": [],
             }
-        grouped[key]["obtained"] += float(m.marks_obtained)
-        grouped[key]["max"] += float(m.max_marks)
-        grouped[key]["subjects"].append(f"{m.subject.code if m.subject else ''}: {float(m.marks_obtained):g}/{float(m.max_marks):g}")
+        obt = float(m.marks_obtained)
+        mx = float(m.max_marks)
+        grouped[key]["obtained"] += obt
+        grouped[key]["max"] += mx
+        if obt < round(mx * 0.35, 2):
+            grouped[key]["any_fail"] = True
+        grouped[key]["subjects"].append(f"{m.subject.code if m.subject else ''}: {obt:g}/{mx:g}")
 
-    rows = []
+    entries = []
     for (_, _), g in grouped.items():
         st = g["student"]
         pct = round((g["obtained"] / g["max"]) * 100, 2) if g["max"] else 0.0
         grade, _ = compute_grade(pct, settings.grading_rules)
         rank, tot_in_cls = compute_class_rank(db, g["exam_id"], st.class_id, st.id)
-        rows.append([
-            st.student_code,
-            st.student_name,
-            f"{st.school_class.name if st.school_class else ''} ({st.section})",
-            g["exam_name"],
-            ", ".join(g["subjects"]),
-            f"{g['obtained']:g} / {g['max']:g}",
-            f"{pct}% ({grade})",
-            f"#{rank}/{tot_in_cls}" if rank else "-",
-        ])
+        res_lbl = result_division(pct, g["any_fail"])
+        entries.append({
+            "student_code": st.student_code,
+            "student_name": st.student_name,
+            "class_name": f"{st.school_class.name if st.school_class else ''} ({st.section})",
+            "exam_name": g["exam_name"],
+            "subjects_summary": ", ".join(g["subjects"]),
+            "total_obtained": g["obtained"],
+            "total_max": g["max"],
+            "percentage": pct,
+            "grade": grade,
+            "rank": rank,
+            "total_in_class": tot_in_cls,
+            "result_label": res_lbl,
+        })
 
-    pdf_bytes = generate_branded_table_pdf(
-        title="OVERALL STUDENT EXAMINATION RESULT REPORT",
-        subtitle=f"Prepared by {t.teacher_name} ({t.teacher_code}) • Published Results Only",
-        headers=["ID", "Student Name", "Class", "Examination", "Subject Marks", "Total", "% (Grade)", "Class Rank"],
-        rows=rows,
+    pdf_bytes = generate_overall_result_sheet_pdf(
+        title="OVERALL STUDENT EXAMINATION RESULT LEDGER",
+        subtitle=f"Prepared by {t.teacher_name} ({t.teacher_code}) • Official Published Results",
+        entries=entries,
         logo_path=settings.logo_path,
         tuition_name=settings.tuition_name,
         tagline=settings.tagline,
-        landscape_mode=True,
         director_name=settings.director_name,
         director_designation=settings.director_designation,
         signature_path=settings.director_signature_path,
@@ -1253,6 +1261,33 @@ def _rebalance_question_marks(questions: list[dict], target_total: float) -> lis
     return questions
 
 
+def _build_blueprint_specs(payload: TeacherAiQuestionPaperRequest) -> Optional[list[tuple[str, float]]]:
+    fields = [
+        payload.mcq_count,
+        payload.fill_blank_count,
+        payload.match_count,
+        payload.one_mark_count,
+        payload.two_mark_count,
+        payload.three_mark_count,
+        payload.four_mark_count,
+        payload.five_mark_count,
+        payload.six_plus_mark_count,
+    ]
+    if not any(v is not None for v in fields):
+        return None
+    specs: list[tuple[str, float]] = []
+    specs.extend([("MCQ", 1.0)] * int(payload.mcq_count or 0))
+    specs.extend([("FILL_IN_BLANK", 1.0)] * int(payload.fill_blank_count or 0))
+    specs.extend([("MATCH_FOLLOWING", float(payload.match_marks or 4.0))] * int(payload.match_count or 0))
+    specs.extend([("ONE_MARK", 1.0)] * int(payload.one_mark_count or 0))
+    specs.extend([("TWO_MARK", 2.0)] * int(payload.two_mark_count or 0))
+    specs.extend([("THREE_MARK", 3.0)] * int(payload.three_mark_count or 0))
+    specs.extend([("FOUR_MARK", 4.0)] * int(payload.four_mark_count or 0))
+    specs.extend([("FIVE_MARK", 5.0)] * int(payload.five_mark_count or 0))
+    specs.extend([("SIX_PLUS_MARK", 6.0)] * int(payload.six_plus_mark_count or 0))
+    return specs
+
+
 def _build_syllabus_fallback_questions(
     subject_name: str,
     class_name: str,
@@ -1260,6 +1295,7 @@ def _build_syllabus_fallback_questions(
     chapters: str,
     syllabus_text: str,
     total_marks: float,
+    explicit_specs: Optional[list[tuple[str, float]]] = None,
 ) -> list[dict]:
     raw_lines = [
         ln.strip("•-*0123456789. \t")
@@ -1270,22 +1306,25 @@ def _build_syllabus_fallback_questions(
     def _c(idx: int) -> str:
         return concepts[idx % len(concepts)]
 
-    total_i = max(4, int(round(total_marks)))
-    if total_i <= 10:
-        specs = [("MCQ", 1), ("FILL_IN_BLANK", 1), ("TWO_MARK", 2), ("THREE_MARK", 3), ("THREE_MARK", total_i - 7 if total_i > 7 else 2)]
-    elif total_i <= 25:
-        specs = [
-            ("MCQ", 1), ("MCQ", 1), ("FILL_IN_BLANK", 1), ("ONE_MARK", 1),
-            ("TWO_MARK", 2), ("TWO_MARK", 2), ("TWO_MARK", 2),
-            ("THREE_MARK", 3), ("THREE_MARK", 3), ("FOUR_MARK", max(1, total_i - 16)),
-        ]
+    if explicit_specs is not None:
+        specs = explicit_specs
     else:
-        specs = [
-            ("MCQ", 1), ("MCQ", 1), ("MCQ", 1), ("FILL_IN_BLANK", 1), ("ONE_MARK", 1),
-            ("TWO_MARK", 2), ("TWO_MARK", 2), ("TWO_MARK", 2), ("TWO_MARK", 2),
-            ("THREE_MARK", 3), ("THREE_MARK", 3), ("THREE_MARK", 3),
-            ("FIVE_MARK", 5), ("FIVE_MARK", 5),
-        ]
+        total_i = max(4, int(round(total_marks)))
+        if total_i <= 10:
+            specs = [("MCQ", 1), ("FILL_IN_BLANK", 1), ("TWO_MARK", 2), ("THREE_MARK", 3), ("THREE_MARK", total_i - 7 if total_i > 7 else 2)]
+        elif total_i <= 25:
+            specs = [
+                ("MCQ", 1), ("MCQ", 1), ("FILL_IN_BLANK", 1), ("ONE_MARK", 1),
+                ("TWO_MARK", 2), ("TWO_MARK", 2), ("TWO_MARK", 2),
+                ("THREE_MARK", 3), ("THREE_MARK", 3), ("FOUR_MARK", max(1, total_i - 16)),
+            ]
+        else:
+            specs = [
+                ("MCQ", 1), ("MCQ", 1), ("MCQ", 1), ("FILL_IN_BLANK", 1), ("ONE_MARK", 1),
+                ("TWO_MARK", 2), ("TWO_MARK", 2), ("TWO_MARK", 2), ("TWO_MARK", 2),
+                ("THREE_MARK", 3), ("THREE_MARK", 3), ("THREE_MARK", 3),
+                ("FIVE_MARK", 5), ("FIVE_MARK", 5),
+            ]
 
     qs = []
     for i, (qt, mk) in enumerate(specs, start=1):
@@ -1301,6 +1340,7 @@ def _build_syllabus_fallback_questions(
                     {"option_label": "C", "option_text": f"Inverse assumption contradictory to {concept}", "is_correct": False},
                     {"option_label": "D", "option_text": "None of the above", "is_correct": False},
                 ],
+                "match_pairs": [],
                 "correct_answer": "A",
             })
         elif qt == "FILL_IN_BLANK":
@@ -1309,7 +1349,22 @@ def _build_syllabus_fallback_questions(
                 "question_text": f"The key governing law or concept studied under {concept} ({class_name}) is known as __________.",
                 "marks": float(mk),
                 "options": [],
+                "match_pairs": [],
                 "correct_answer": concept,
+            })
+        elif qt == "MATCH_FOLLOWING":
+            qs.append({
+                "question_type": "MATCH_FOLLOWING",
+                "question_text": f"Match the key concepts in Column A with their corresponding definitions/formulas in Column B ({concept}).",
+                "marks": float(mk),
+                "options": [],
+                "match_pairs": [
+                    {"left": f"1. Primary Concept ({_c(i - 1)})", "right": f"Core rule / theorem of {_c(i - 1)}"},
+                    {"left": f"2. Formula / Relation ({_c(i)})", "right": f"Standard expression for {_c(i)}"},
+                    {"left": f"3. Practical Application ({_c(i + 1)})", "right": f"Real-world use case of {_c(i + 1)}"},
+                    {"left": f"4. Unit / Key Property ({_c(i + 2)})", "right": f"Verified property of {_c(i + 2)}"},
+                ],
+                "correct_answer": "1-A, 2-B, 3-C, 4-D",
             })
         elif qt == "ONE_MARK":
             qs.append({
@@ -1317,6 +1372,7 @@ def _build_syllabus_fallback_questions(
                 "question_text": f"Define '{concept}' concisely with one real-world example from {subject_name}.",
                 "marks": float(mk),
                 "options": [],
+                "match_pairs": [],
                 "correct_answer": f"Standard definition and example of {concept}.",
             })
         elif qt == "TWO_MARK":
@@ -1325,6 +1381,7 @@ def _build_syllabus_fallback_questions(
                 "question_text": f"State two key properties or applications of {concept} covered in {chapters or topic}.",
                 "marks": float(mk),
                 "options": [],
+                "match_pairs": [],
                 "correct_answer": f"Two verified properties/applications of {concept}.",
             })
         elif qt == "THREE_MARK":
@@ -1333,17 +1390,52 @@ def _build_syllabus_fallback_questions(
                 "question_text": f"Explain {concept} with a neat diagram/derivation or step-by-step worked example.",
                 "marks": float(mk),
                 "options": [],
+                "match_pairs": [],
                 "correct_answer": f"Step-by-step explanation of {concept}.",
+            })
+        elif qt == "SIX_PLUS_MARK":
+            qs.append({
+                "question_type": "SIX_PLUS_MARK",
+                "question_text": f"Derive and critically analyze '{concept}' with complete proof and solved numerical application.",
+                "marks": float(mk),
+                "options": [],
+                "match_pairs": [],
+                "correct_answer": f"Comprehensive derivation & solved example for {concept}.",
             })
         else:
             qs.append({
-                "question_type": "FIVE_MARK" if mk == 5 else "FOUR_MARK",
+                "question_type": "FIVE_MARK" if float(mk) >= 5 else "FOUR_MARK",
                 "question_text": f"Analyze '{concept}' in detail, highlighting key formulas/principles and solving an illustrative problem from {topic}.",
                 "marks": float(mk),
                 "options": [],
+                "match_pairs": [],
                 "correct_answer": f"Detailed analytical answer for {concept}.",
             })
-    return _rebalance_question_marks(qs, total_marks)
+    return qs if explicit_specs is not None else _rebalance_question_marks(qs, total_marks)
+
+
+def _align_ai_questions_to_specs(
+    ai_questions: list[dict],
+    specs: list[tuple[str, float]],
+    fallback_questions: list[dict],
+) -> list[dict]:
+    buckets: dict[str, list[dict]] = {}
+    for q in ai_questions:
+        buckets.setdefault(q["question_type"], []).append(q)
+    aligned = []
+    for idx, (qt, mk) in enumerate(specs):
+        pool = buckets.get(qt) or []
+        chosen = dict(pool.pop(0)) if pool else dict(fallback_questions[idx])
+        chosen["question_type"] = qt
+        chosen["marks"] = float(mk)
+        if qt != "MCQ":
+            chosen["options"] = []
+        if qt != "MATCH_FOLLOWING":
+            chosen["match_pairs"] = []
+        elif not chosen.get("match_pairs"):
+            chosen["match_pairs"] = fallback_questions[idx].get("match_pairs") or []
+        aligned.append(chosen)
+    return aligned
 
 
 @router.get("/question-papers")
@@ -1391,6 +1483,39 @@ def ai_generate_question_paper_draft(
     title = (payload.title or f"{subj.name} — {payload.topic}").strip()
     class_label = f"{cls.name} ({cls.section})"
 
+    explicit_specs = _build_blueprint_specs(payload)
+    if explicit_specs is not None and not explicit_specs:
+        raise HTTPException(status_code=400, detail="Select at least 1 question across the blueprint types.")
+    effective_total = float(sum(mk for _, mk in explicit_specs)) if explicit_specs is not None else float(payload.total_marks)
+
+    fallback_qs = _build_syllabus_fallback_questions(
+        subj.name,
+        class_label,
+        payload.topic,
+        payload.chapters or "",
+        payload.syllabus_text or "",
+        effective_total,
+        explicit_specs=explicit_specs,
+    )
+
+    settings = get_or_create_settings(db)
+    api_key = getattr(settings, "gemini_api_key", None) or GEMINI_API_KEY
+    title = (payload.title or f"{subj.name} — {payload.topic}").strip()
+
+    blueprint_desc = ""
+    if explicit_specs is not None:
+        blueprint_desc = (
+            f"- Exact question counts REQUIRED: "
+            f"MCQ={payload.mcq_count or 0} (1M each), "
+            f"FILL_IN_BLANK={payload.fill_blank_count or 0} (1M each), "
+            f"MATCH_FOLLOWING={payload.match_count or 0} ({float(payload.match_marks):g}M each, include 4 'match_pairs' items with left/right), "
+            f"ONE_MARK={payload.one_mark_count or 0}, TWO_MARK={payload.two_mark_count or 0}, "
+            f"THREE_MARK={payload.three_mark_count or 0}, FOUR_MARK={payload.four_mark_count or 0}, "
+            f"FIVE_MARK={payload.five_mark_count or 0}, SIX_PLUS_MARK={payload.six_plus_mark_count or 0}.\n"
+        )
+    else:
+        blueprint_desc = "- Balanced sections across MCQ (1 mark, 4 options A/B/C/D with one is_correct=true), FILL_IN_BLANK (1 mark), ONE_MARK, TWO_MARK, THREE_MARK, FIVE_MARK.\n"
+
     if api_key:
         try:
             prompt = (
@@ -1399,19 +1524,19 @@ def ai_generate_question_paper_draft(
                 f"Chapters: {payload.chapters or 'Included unit chapters'}\n"
                 f"Syllabus / Reference Copy:\n{(payload.syllabus_text or 'Follow standard curriculum')[:3000]}\n\n"
                 f"Requirements:\n"
-                f"- Duration: {payload.duration_minutes} minutes, Exact Total Marks: {float(payload.total_marks):g}.\n"
-                f"- Balanced sections across MCQ (1 mark, 4 options A/B/C/D with one is_correct=true), FILL_IN_BLANK (1 mark), ONE_MARK, TWO_MARK, THREE_MARK, FIVE_MARK.\n"
+                f"- Duration: {payload.duration_minutes} minutes, Exact Total Marks: {effective_total:g}.\n"
+                f"{blueprint_desc}"
                 f"- Return STRICT JSON ONLY (no markdown fences) with keys:\n"
-                f'  {{"title": "...", "instructions": "...", "evaluation_scheme": "...", "questions": [{{"question_type": "MCQ|FILL_IN_BLANK|ONE_MARK|TWO_MARK|THREE_MARK|FOUR_MARK|FIVE_MARK", "question_text": "...", "marks": 1, "correct_answer": "...", "options": [{{"option_label": "A", "option_text": "...", "is_correct": true}}]}}]}}\n'
-                f"- The sum of marks across all questions MUST equal {float(payload.total_marks):g}."
+                f'  {{"title": "...", "instructions": "...", "evaluation_scheme": "...", "questions": [{{"question_type": "MCQ|FILL_IN_BLANK|MATCH_FOLLOWING|ONE_MARK|TWO_MARK|THREE_MARK|FOUR_MARK|FIVE_MARK|SIX_PLUS_MARK", "question_text": "...", "marks": 1, "correct_answer": "...", "match_pairs": [{{"left": "...", "right": "..."}}], "options": [{{"option_label": "A", "option_text": "...", "is_correct": true}}]}}]}}\n'
+                f"- The sum of marks across all questions MUST equal {effective_total:g}."
             )
             r = httpx.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
                 json={
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json", "maxOutputTokens": 2500},
+                    "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json", "maxOutputTokens": 2800},
                 },
-                timeout=20.0,
+                timeout=22.0,
             )
             if r.status_code == 200:
                 cands = r.json().get("candidates") or []
@@ -1431,37 +1556,33 @@ def ai_generate_question_paper_draft(
                             "question_text": str(q.get("question_text", "")).strip(),
                             "marks": max(1.0, float(q.get("marks", 1) or 1)),
                             "correct_answer": q.get("correct_answer") or "",
+                            "match_pairs": q.get("match_pairs") if qt == "MATCH_FOLLOWING" else [],
                             "options": q.get("options") if qt == "MCQ" else [],
                         })
                     cleaned = [c for c in cleaned if c["question_text"]]
                     if cleaned:
-                        cleaned = _rebalance_question_marks(cleaned, float(payload.total_marks))
+                        if explicit_specs is not None:
+                            cleaned = _align_ai_questions_to_specs(cleaned, explicit_specs, fallback_qs)
+                        else:
+                            cleaned = _rebalance_question_marks(cleaned, effective_total)
                         return {
                             "mode": "GEMINI_LIVE",
                             "title": parsed.get("title") or title,
                             "instructions": parsed.get("instructions") or f"All questions are compulsory. Attempt neatly within {payload.duration_minutes} minutes.",
                             "evaluation_scheme": parsed.get("evaluation_scheme") or "Stepwise marking strictly followed as per AK Tuition standard board scheme.",
-                            "total_marks": float(payload.total_marks),
+                            "total_marks": effective_total,
                             "watermark_text": (payload.watermark_text or "").strip() or "AK TUITION • VERIFIED QP",
                             "questions": cleaned,
                         }
         except Exception:
             pass
 
-    fallback_qs = _build_syllabus_fallback_questions(
-        subj.name,
-        class_label,
-        payload.topic,
-        payload.chapters or "",
-        payload.syllabus_text or "",
-        float(payload.total_marks),
-    )
     return {
         "mode": "STRUCTURED_FALLBACK",
         "title": title,
         "instructions": f"All questions from {payload.chapters or payload.topic} are compulsory. Read each section carefully.",
         "evaluation_scheme": "Standard board evaluation scheme: 1 mark per objective bit; stepwise marks awarded for derivations and diagrams.",
-        "total_marks": float(payload.total_marks),
+        "total_marks": effective_total,
         "watermark_text": (payload.watermark_text or "").strip() or "AK TUITION • VERIFIED QP",
         "questions": fallback_qs,
     }

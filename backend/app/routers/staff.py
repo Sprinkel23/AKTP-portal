@@ -43,7 +43,9 @@ from app.services.notifications import (
 from app.services.pdf_generator import (
     generate_branded_table_pdf,
     generate_fee_receipt_pdf,
+    generate_overall_result_sheet_pdf,
     generate_question_paper_pdf,
+    result_division,
 )
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -411,13 +413,18 @@ def staff_results_summary(
                 "student": m.student,
                 "obtained": 0.0,
                 "max": 0.0,
+                "any_fail": False,
                 "subjects": [],
                 "statuses": set(),
             }
-        grouped[key]["obtained"] += float(m.marks_obtained)
-        grouped[key]["max"] += float(m.max_marks)
+        obt = float(m.marks_obtained)
+        mx = float(m.max_marks)
+        grouped[key]["obtained"] += obt
+        grouped[key]["max"] += mx
+        if obt < round(mx * 0.35, 2):
+            grouped[key]["any_fail"] = True
         grouped[key]["statuses"].add(m.status)
-        grouped[key]["subjects"].append(f"{m.subject.code if m.subject else ''}: {float(m.marks_obtained):g}/{float(m.max_marks):g}")
+        grouped[key]["subjects"].append(f"{m.subject.code if m.subject else ''}: {obt:g}/{mx:g}")
 
     rows = []
     for (_, _), g in grouped.items():
@@ -425,6 +432,7 @@ def staff_results_summary(
         pct = round((g["obtained"] / g["max"]) * 100, 2) if g["max"] else 0.0
         grade, _ = compute_grade(pct, settings.grading_rules)
         rank, tot_in_cls = compute_class_rank(db, g["examination_id"], st.class_id, st.id)
+        res_lbl = result_division(pct, g["any_fail"])
         pdf_tok = create_signed_payload({"sid": st.id, "eid": g["examination_id"]}, expire_minutes=60 * 24 * 30)
         marksheet_url = f"https://aktp-backend-production.up.railway.app/api/public/marksheet/pdf?token={pdf_tok}"
         rows.append({
@@ -443,6 +451,7 @@ def staff_results_summary(
             "grade": grade,
             "rank": rank,
             "total_in_class": tot_in_cls,
+            "result_label": res_lbl,
             "mark_statuses": sorted(list(g["statuses"])),
             "is_published": "PUBLISHED" in g["statuses"],
             "marksheet_pdf_url": marksheet_url,
@@ -460,28 +469,13 @@ def staff_download_results_sheet_pdf(
 ):
     settings = get_or_create_settings(db)
     summary = staff_results_summary(examination_id=examination_id, class_id=class_id, include_pending=include_pending, db=db)
-    pdf_rows = [
-        [
-            r["student_code"],
-            r["student_name"],
-            r["class_name"],
-            r["exam_name"],
-            r["subjects_summary"],
-            f"{r['total_obtained']:g} / {r['total_max']:g}",
-            f"{r['percentage']}% ({r['grade']})",
-            f"#{r['rank']}/{r['total_in_class']}" if r["rank"] else ("PUBLISHED" if r["is_published"] else "DRAFT/PENDING"),
-        ]
-        for r in summary["rows"]
-    ]
-    pdf_bytes = generate_branded_table_pdf(
-        title="STAFF EXAMINATION RESULT SHEET",
+    pdf_bytes = generate_overall_result_sheet_pdf(
+        title="OVERALL STUDENT EXAMINATION RESULT LEDGER",
         subtitle=f"Prepared by {current_user.full_name} ({current_user.username}) • Generated {_fmt_ist(datetime.utcnow())}",
-        headers=["ID", "Student Name", "Class", "Examination", "Subject Marks", "Total", "% (Grade)", "Rank / Status"],
-        rows=pdf_rows,
+        entries=summary["rows"],
         logo_path=settings.logo_path,
         tuition_name=settings.tuition_name,
         tagline=settings.tagline,
-        landscape_mode=True,
         director_name=settings.director_name,
         director_designation=settings.director_designation,
         signature_path=settings.director_signature_path,

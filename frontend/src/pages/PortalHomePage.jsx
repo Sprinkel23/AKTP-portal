@@ -952,6 +952,22 @@ export default function PortalHomePage() {
                     >
                       {submitting ? "Signing in..." : "Sign in to Staff Portal"}
                     </button>
+
+                    <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-slate-600">New Staff Member? Create your own account with auto-generated User ID &amp; Password:</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setStaffMode("signup");
+                          setStaffSignupCreds(null);
+                          setError("");
+                          setInfoMsg("");
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
+                      >
+                        New Staff Sign Up (Auto ID) →
+                      </button>
+                    </div>
                   </form>
                 ) : (
                   <form

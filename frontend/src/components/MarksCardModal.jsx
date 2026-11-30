@@ -165,13 +165,11 @@ export function OfficialMarksCardSheet({ result }) {
         {/* Seal, QR Code & Digital Verification Signature by G. Akash, B.E. */}
         <div className="mt-8 flex flex-col sm:flex-row items-center justify-between gap-6 pt-4">
           <div className="flex items-center gap-4">
-            <div className="w-24 h-24 rounded-full border-2 border-[#0A2463] p-1 flex items-center justify-center">
-              <div className="w-full h-full rounded-full border border-[#D4AF37] flex flex-col items-center justify-center text-center px-1">
-                <span className="text-[9px] font-extrabold text-[#0A2463] leading-tight">AK TUITION</span>
-                <span className="text-[8px] font-bold text-[#7C1D24] leading-tight mt-0.5">OFFICIAL SEAL</span>
-                <span className="text-[7px] text-[#1E40AF] leading-tight mt-0.5">VERIFIED</span>
-              </div>
-            </div>
+            <img
+              src="/ak-official-seal.jpg"
+              alt="AK Tuition Official Seal PIN 577144"
+              className="w-28 h-20 object-contain shrink-0"
+            />
             <div className="text-xs text-slate-500">
               <div>Issued via AKTP PORTAL</div>
               <div>Official Academic Record</div>

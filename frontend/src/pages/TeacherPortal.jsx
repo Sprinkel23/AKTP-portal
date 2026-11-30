@@ -104,6 +104,17 @@ export default function TeacherPortal() {
   const [autoSyllabus, setAutoSyllabus] = useState("");
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiGenMode, setAiGenMode] = useState("");
+  const [qpBlueprint, setQpBlueprint] = useState({
+    mcq_count: 2,
+    fill_blank_count: 2,
+    match_count: 1,
+    match_marks: 4,
+    one_mark_count: 2,
+    two_mark_count: 2,
+    three_mark_count: 2,
+    four_mark_count: 1,
+    five_mark_count: 1,
+  });
   const [qpForm, setQpForm] = useState({
     title: "",
     class_id: "",
@@ -235,6 +246,34 @@ export default function TeacherPortal() {
     }
   };
 
+  const blueprintTotalMarks =
+    Number(qpBlueprint.mcq_count || 0) * 1 +
+    Number(qpBlueprint.fill_blank_count || 0) * 1 +
+    Number(qpBlueprint.match_count || 0) * Number(qpBlueprint.match_marks || 4) +
+    Number(qpBlueprint.one_mark_count || 0) * 1 +
+    Number(qpBlueprint.two_mark_count || 0) * 2 +
+    Number(qpBlueprint.three_mark_count || 0) * 3 +
+    Number(qpBlueprint.four_mark_count || 0) * 4 +
+    Number(qpBlueprint.five_mark_count || 0) * 5;
+
+  const updateBlueprintCount = (key, val) => {
+    const cleanVal = Math.max(0, Number(val) || 0);
+    const next = { ...qpBlueprint, [key]: cleanVal };
+    setQpBlueprint(next);
+    const newTotal =
+      Number(next.mcq_count || 0) * 1 +
+      Number(next.fill_blank_count || 0) * 1 +
+      Number(next.match_count || 0) * Number(next.match_marks || 4) +
+      Number(next.one_mark_count || 0) * 1 +
+      Number(next.two_mark_count || 0) * 2 +
+      Number(next.three_mark_count || 0) * 3 +
+      Number(next.four_mark_count || 0) * 4 +
+      Number(next.five_mark_count || 0) * 5;
+    if (newTotal > 0) {
+      setQpForm((prev) => ({ ...prev, total_marks: newTotal }));
+    }
+  };
+
   const handleAiGeneratePaper = async () => {
     if (!qpForm.class_id || !qpForm.subject_id) {
       notify("Select Class and Subject first before generating the Question Paper.", "error");
@@ -242,6 +281,10 @@ export default function TeacherPortal() {
     }
     if (!autoTopic.trim()) {
       notify("Enter Topic or Chapter details for AI Question Paper generation.", "error");
+      return;
+    }
+    if (blueprintTotalMarks <= 0) {
+      notify("Select at least 1 question count in the blueprint (MCQ, Fill-in-Blank, Match, 1-5 Marks).", "error");
       return;
     }
     setAiGenerating(true);
@@ -255,13 +298,23 @@ export default function TeacherPortal() {
         chapters: autoChapters.trim() || null,
         syllabus_text: autoSyllabus.trim() || null,
         duration_minutes: Number(qpForm.duration_minutes) || 60,
-        total_marks: Number(qpForm.total_marks) || 20,
+        total_marks: blueprintTotalMarks,
         watermark_text: qpForm.watermark_text || null,
+        mcq_count: Number(qpBlueprint.mcq_count || 0),
+        fill_blank_count: Number(qpBlueprint.fill_blank_count || 0),
+        match_count: Number(qpBlueprint.match_count || 0),
+        match_marks: Number(qpBlueprint.match_marks || 4),
+        one_mark_count: Number(qpBlueprint.one_mark_count || 0),
+        two_mark_count: Number(qpBlueprint.two_mark_count || 0),
+        three_mark_count: Number(qpBlueprint.three_mark_count || 0),
+        four_mark_count: Number(qpBlueprint.four_mark_count || 0),
+        five_mark_count: Number(qpBlueprint.five_mark_count || 0),
       });
       setAiGenMode(res.data.mode || "");
       setQpForm((prev) => ({
         ...prev,
         title: res.data.title || prev.title,
+        total_marks: res.data.total_marks || blueprintTotalMarks,
         instructions: res.data.instructions || prev.instructions,
         evaluation_scheme: res.data.evaluation_scheme || prev.evaluation_scheme,
         watermark_text: res.data.watermark_text || prev.watermark_text,
@@ -270,7 +323,7 @@ export default function TeacherPortal() {
           question_text: q.question_text || "",
           marks: Number(q.marks) || 1,
           correct_answer: q.correct_answer || "",
-          match_pairs: q.match_pairs || [{ left: "", right: "" }],
+          match_pairs: (q.match_pairs || []).length ? q.match_pairs : [{ left: "", right: "" }],
           options: (q.options || []).length
             ? q.options
             : [
@@ -1598,11 +1651,42 @@ export default function TeacherPortal() {
               </div>
               <textarea
                 rows={2}
-                placeholder="Paste Syllabus Copy / Key Subtopics (AI generates balanced MCQ, Fill-in-Blank & Descriptive questions with exact marks)..."
+                placeholder="Paste Syllabus Copy / Key Subtopics (AI generates exact counts selected below with matching marks)..."
                 value={autoSyllabus}
                 onChange={(e) => setAutoSyllabus(e.target.value)}
                 className="w-full rounded-lg border px-3 py-2 bg-white"
               />
+              <div className="bg-white rounded-xl border border-blue-200 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-bold text-navy-900">Select Exact Question Counts by Type:</span>
+                  <span className="text-[11px] font-bold text-emerald-700">Blueprint Total: {blueprintTotalMarks} Marks</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-2">
+                  {[
+                    { key: "mcq_count", label: "MCQ (1M)" },
+                    { key: "fill_blank_count", label: "Fill Blank (1M)" },
+                    { key: "match_count", label: `Match (${qpBlueprint.match_marks}M)` },
+                    { key: "match_marks", label: "Marks/Match" },
+                    { key: "one_mark_count", label: "1-Mark Qs" },
+                    { key: "two_mark_count", label: "2-Mark Qs" },
+                    { key: "three_mark_count", label: "3-Mark Qs" },
+                    { key: "four_mark_count", label: "4-Mark Qs" },
+                    { key: "five_mark_count", label: "5-Mark Qs" },
+                  ].map((item) => (
+                    <label key={item.key} className="block bg-slate-50 rounded-lg border p-1.5">
+                      <span className="block text-[10px] font-semibold text-slate-600 mb-0.5 truncate">{item.label}</span>
+                      <input
+                        type="number"
+                        min={item.key === "match_marks" ? "1" : "0"}
+                        max="50"
+                        value={qpBlueprint[item.key]}
+                        onChange={(e) => updateBlueprintCount(item.key, e.target.value)}
+                        className="w-full rounded border px-2 py-1 text-xs font-bold text-navy-900 bg-white"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -1610,7 +1694,7 @@ export default function TeacherPortal() {
                   onClick={handleAiGeneratePaper}
                   className="px-4 py-2 rounded-lg bg-navy-900 hover:bg-royal-600 text-white font-bold disabled:opacity-60"
                 >
-                  {aiGenerating ? "Generating with AI..." : `Generate Standard Paper with AI (${qpForm.total_marks || 20} Marks)`}
+                  {aiGenerating ? "Generating with AI..." : `Generate Standard Paper (${blueprintTotalMarks} Marks)`}
                 </button>
                 <button
                   type="button"

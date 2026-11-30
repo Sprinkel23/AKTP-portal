@@ -645,27 +645,41 @@ def run_verification():
         assert stf_signup.status_code == 200, stf_signup.text
         stf_creds = stf_signup.json()["generated_credentials"]
         login(client, stf_creds["staff_username"], stf_creds["staff_password"], "staff")
+        login(client, stf_creds["staff_code"], stf_creds["staff_password"], "staff")
         client.delete(f"/api/admin/staff/{stf_signup.json()['user']['id']}", headers=auth_header(admin_auth["access_token"]))
 
-        # Teacher AI Question Paper generator from topic + chapters + syllabus_text
-        qp_marks = float(target_es["max_marks"])
+        # Teacher AI Question Paper generator with explicit counts (MCQ, Fill Blank, Match, 1M..5M)
         ai_qp = client.post(
             "/api/teacher/question-papers/ai-generate",
             headers=auth_header(teacher_auth["access_token"]),
             json={
                 "class_id": class10["id"],
                 "subject_id": target_es["subject_id"],
-                "examination_id": target_ex["id"],
                 "topic": "Quadratic Equations",
                 "chapters": "Chapter 4",
                 "syllabus_text": "Standard form ax^2+bx+c=0, Factorization, Completing Square, Discriminant nature of roots",
                 "duration_minutes": 90,
-                "total_marks": qp_marks,
+                "total_marks": 50,
+                "mcq_count": 2,
+                "fill_blank_count": 2,
+                "match_count": 1,
+                "match_marks": 4,
+                "one_mark_count": 4,
+                "two_mark_count": 2,
+                "three_mark_count": 2,
+                "four_mark_count": 2,
+                "five_mark_count": 4,
             },
         )
         assert ai_qp.status_code == 200, ai_qp.text
         ai_qp_data = ai_qp.json()
-        assert abs(sum(float(q["marks"]) for q in ai_qp_data["questions"]) - qp_marks) <= 0.01
+        assert abs(sum(float(q["marks"]) for q in ai_qp_data["questions"]) - 50.0) <= 0.01
+        qtypes = [q["question_type"] for q in ai_qp_data["questions"]]
+        assert qtypes.count("MCQ") == 2 and qtypes.count("FILL_IN_BLANK") == 2 and qtypes.count("MATCH_FOLLOWING") == 1
+        assert qtypes.count("ONE_MARK") == 4 and qtypes.count("TWO_MARK") == 2 and qtypes.count("THREE_MARK") == 2
+        assert qtypes.count("FOUR_MARK") == 2 and qtypes.count("FIVE_MARK") == 4
+        match_q = next(q for q in ai_qp_data["questions"] if q["question_type"] == "MATCH_FOLLOWING")
+        assert len(match_q.get("match_pairs", [])) >= 2
 
         # Create multi-question paper and verify submitted timestamp + per-page QR + confidential download
         saved_ai_qp = client.post(
@@ -675,9 +689,8 @@ def run_verification():
                 "title": f"AI Syllabus Paper {run_tag}",
                 "class_id": class10["id"],
                 "subject_id": target_es["subject_id"],
-                "examination_id": target_ex["id"],
                 "duration_minutes": 90,
-                "total_marks": qp_marks,
+                "total_marks": 50,
                 "watermark_text": "AK TUITION",
                 "questions": ai_qp_data["questions"],
             },
@@ -707,6 +720,10 @@ def run_verification():
 
         stf_res_pdf = client.get("/api/staff/results-pdf?include_pending=true", headers=auth_header(staff_auth["access_token"]))
         assert stf_res_pdf.status_code == 200 and stf_res_pdf.content.startswith(b"%PDF")
+        t_res_pdf = client.get("/api/teacher/results-pdf", headers=auth_header(teacher_auth["access_token"]))
+        assert t_res_pdf.status_code == 200 and t_res_pdf.content.startswith(b"%PDF")
+        adm_res_pdf = client.get("/api/admin/reports/overall_student_results", headers=auth_header(admin_auth["access_token"]))
+        assert adm_res_pdf.status_code == 200 and adm_res_pdf.content.startswith(b"%PDF")
 
         stf_send_marks = client.post(
             "/api/staff/notifications/send-marks",

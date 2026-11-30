@@ -463,6 +463,16 @@ class TeacherAiQuestionPaperRequest(BaseModel):
     duration_minutes: int = Field(60, ge=15, le=240)
     total_marks: float = Field(20, gt=0, le=500)
     watermark_text: Optional[str] = None
+    mcq_count: Optional[int] = Field(None, ge=0, le=50)
+    fill_blank_count: Optional[int] = Field(None, ge=0, le=50)
+    match_count: Optional[int] = Field(None, ge=0, le=20)
+    match_marks: float = Field(4, ge=1, le=20)
+    one_mark_count: Optional[int] = Field(None, ge=0, le=50)
+    two_mark_count: Optional[int] = Field(None, ge=0, le=50)
+    three_mark_count: Optional[int] = Field(None, ge=0, le=50)
+    four_mark_count: Optional[int] = Field(None, ge=0, le=50)
+    five_mark_count: Optional[int] = Field(None, ge=0, le=50)
+    six_plus_mark_count: Optional[int] = Field(None, ge=0, le=20)
 
 
 class StaffCreateRequest(BaseModel):

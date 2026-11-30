@@ -84,8 +84,10 @@ from app.services.pdf_generator import (
     generate_branded_table_pdf,
     generate_fee_receipt_pdf,
     generate_marks_card_pdf,
+    generate_overall_result_sheet_pdf,
     generate_question_paper_pdf,
     generate_salary_slip_pdf,
+    result_division,
 )
 
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
@@ -2449,6 +2451,92 @@ def generate_report(
             ]
             for f in fees
         ]
+
+    elif rt == "overall_student_results":
+        title = "Standard Overall Student Result Ledger"
+        q = db.query(Mark).join(Student).filter(Mark.status == "PUBLISHED")
+        if class_id:
+            q = q.filter(Student.class_id == class_id)
+        if student_id:
+            q = q.filter(Mark.student_id == student_id)
+        if examination_id:
+            q = q.filter(Mark.examination_id == examination_id)
+        marks = q.order_by(Mark.examination_id.desc(), Student.class_id.asc(), Student.student_code.asc()).all()
+        grouped = {}
+        for m in marks:
+            key = (m.examination_id, m.student_id)
+            if key not in grouped:
+                grouped[key] = {
+                    "exam_id": m.examination_id,
+                    "exam_name": m.examination.name if m.examination else "",
+                    "student": m.student,
+                    "obtained": 0.0,
+                    "max": 0.0,
+                    "any_fail": False,
+                    "subjects": [],
+                }
+            obt = float(m.marks_obtained)
+            mx = float(m.max_marks)
+            grouped[key]["obtained"] += obt
+            grouped[key]["max"] += mx
+            if obt < round(mx * 0.35, 2):
+                grouped[key]["any_fail"] = True
+            grouped[key]["subjects"].append(f"{m.subject.code if m.subject else ''}: {obt:g}/{mx:g}")
+
+        entries = []
+        headers = ["Student ID", "Student Name", "Class", "Examination", "Subjects", "Obtained", "Max", "%", "Grade", "Rank", "Result"]
+        for (_, _), g in grouped.items():
+            st = g["student"]
+            pct = round((g["obtained"] / g["max"]) * 100, 2) if g["max"] else 0.0
+            grade, _ = compute_grade(pct, settings.grading_rules)
+            rank, tot_in_cls = compute_class_rank(db, g["exam_id"], st.class_id, st.id)
+            res_lbl = result_division(pct, g["any_fail"])
+            subj_str = ", ".join(g["subjects"])
+            entries.append({
+                "student_code": st.student_code,
+                "student_name": st.student_name,
+                "class_name": f"{st.school_class.name if st.school_class else ''} ({st.section})",
+                "exam_name": g["exam_name"],
+                "subjects_summary": subj_str,
+                "total_obtained": g["obtained"],
+                "total_max": g["max"],
+                "percentage": pct,
+                "grade": grade,
+                "rank": rank,
+                "total_in_class": tot_in_cls,
+                "result_label": res_lbl,
+            })
+            rows.append([
+                st.student_code,
+                st.student_name,
+                f"{st.school_class.name if st.school_class else ''} ({st.section})",
+                g["exam_name"],
+                subj_str,
+                g["obtained"],
+                g["max"],
+                f"{pct}%",
+                grade,
+                f"#{rank}/{tot_in_cls}" if rank else "-",
+                res_lbl,
+            ])
+
+        if format != "xlsx":
+            pdf_bytes = generate_overall_result_sheet_pdf(
+                title="OVERALL STUDENT EXAMINATION RESULT LEDGER",
+                subtitle=subtitle,
+                entries=entries,
+                logo_path=settings.logo_path,
+                tuition_name=settings.tuition_name,
+                tagline=settings.tagline,
+                director_name=settings.director_name,
+                director_designation=settings.director_designation,
+                signature_path=settings.director_signature_path,
+            )
+            return Response(
+                content=pdf_bytes,
+                media_type="application/pdf",
+                headers={"Content-Disposition": 'attachment; filename="AKTP_overall_student_results.pdf"'},
+            )
 
     elif rt == "teacher_report":
         title = "Faculty & Teaching Assignments Report"

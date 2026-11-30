@@ -24,6 +24,8 @@ from reportlab.platypus import (
 
 from app.config import BASE_DIR, DEFAULT_LOGO_PATH
 
+DEFAULT_SEAL_PATH = BASE_DIR / "assets" / "ak-official-seal.jpg"
+
 NAVY = colors.HexColor("#0A2463")
 ROYAL = colors.HexColor("#1E40AF")
 MAROON = colors.HexColor("#7C1D24")
@@ -105,6 +107,12 @@ def resolve_signature_path(sig_path: Optional[str] = None) -> Optional[Path]:
 
 def _draw_official_seal(c: canvas.Canvas, cx: float, cy: float, radius: float = 28):
     c.saveState()
+    if DEFAULT_SEAL_PATH.exists():
+        w = radius * 2.9
+        h = radius * 2.0
+        c.drawImage(str(DEFAULT_SEAL_PATH), cx - w / 2.0, cy - h / 2.0, width=w, height=h, mask="auto", preserveAspectRatio=True)
+        c.restoreState()
+        return
     c.setStrokeColor(NAVY)
     c.setLineWidth(1.5)
     c.circle(cx, cy, radius, stroke=1, fill=0)
@@ -430,17 +438,161 @@ def _build_digital_sig_flowable(
             ParagraphStyle("AKSigDes", parent=styles["Normal"], fontSize=8, leading=10, textColor=NAVY, alignment=TA_CENTER),
         )
     )
-    sig_tbl = Table([[left_p, sig_parts]], colWidths=[avail_w - 64 * mm, 64 * mm])
+    seal_cell = ""
+    if DEFAULT_SEAL_PATH.exists():
+        seal_cell = RLImage(str(DEFAULT_SEAL_PATH), width=28 * mm, height=19 * mm)
+    seal_w = 34 * mm if seal_cell else 0
+    sig_tbl = Table(
+        [[left_p, seal_cell, sig_parts]] if seal_cell else [[left_p, sig_parts]],
+        colWidths=[avail_w - 64 * mm - seal_w, seal_w, 64 * mm] if seal_cell else [avail_w - 64 * mm, 64 * mm],
+    )
+    sig_col = 2 if seal_cell else 1
     sig_tbl.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("BOX", (1, 0), (1, 0), 0.9, EMERALD),
-        ("BACKGROUND", (1, 0), (1, 0), colors.HexColor("#F0FDF4")),
+        ("ALIGN", (1, 0), (1, 0), "CENTER"),
+        ("BOX", (sig_col, 0), (sig_col, 0), 0.9, EMERALD),
+        ("BACKGROUND", (sig_col, 0), (sig_col, 0), colors.HexColor("#F0FDF4")),
         ("TOPPADDING", (0, 0), (-1, -1), 6),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
         ("LEFTPADDING", (0, 0), (-1, -1), 6),
         ("RIGHTPADDING", (0, 0), (-1, -1), 6),
     ]))
     return sig_tbl
+
+
+def generate_overall_result_sheet_pdf(
+    *,
+    title: str,
+    subtitle: str,
+    entries: List[dict],
+    logo_path: Optional[str] = None,
+    tuition_name: str = "AK TUITION",
+    tagline: str = "Learn • Practise • Achieve",
+    director_name: str = "G. Akash, B.E.",
+    director_designation: str = "Director, AK Tuition",
+    signature_path: Optional[str] = None,
+) -> bytes:
+    """Generate a standard university/board-grade Overall Student Result Ledger PDF with summary KPIs & Official Seal."""
+    buf = io.BytesIO()
+    pagesize = landscape(A4)
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=pagesize,
+        leftMargin=14 * mm,
+        rightMargin=14 * mm,
+        topMargin=14 * mm,
+        bottomMargin=14 * mm,
+    )
+    styles = getSampleStyleSheet()
+    kicker_style = ParagraphStyle("OResKick", parent=styles["Normal"], textColor=MAROON, fontSize=8.5, fontName="Helvetica-Bold", spaceAfter=1)
+    title_style = ParagraphStyle("OResTit", parent=styles["Heading1"], textColor=NAVY, fontSize=15, spaceAfter=2, leading=18)
+    sub_style = ParagraphStyle("OResSub", parent=styles["Normal"], textColor=SLATE, fontSize=8.5, spaceAfter=2)
+    cell_style = ParagraphStyle("OResCell", parent=styles["Normal"], fontSize=8, leading=10, textColor=SLATE)
+    cell_bold = ParagraphStyle("OResCellB", parent=styles["Normal"], fontSize=8, leading=10, textColor=NAVY, fontName="Helvetica-Bold")
+    cell_center = ParagraphStyle("OResCellC", parent=styles["Normal"], fontSize=8, leading=10, textColor=SLATE, alignment=TA_CENTER)
+    hdr_style = ParagraphStyle("OResHdr", parent=styles["Normal"], fontSize=8, leading=10, textColor=colors.white, fontName="Helvetica-Bold", alignment=TA_CENTER)
+
+    story = []
+    avail_w = pagesize[0] - 28 * mm
+    resolved_logo = resolve_logo_path(logo_path)
+    seal_img = RLImage(str(DEFAULT_SEAL_PATH), width=25 * mm, height=17 * mm) if DEFAULT_SEAL_PATH.exists() else ""
+    logo_img = RLImage(str(resolved_logo), width=18 * mm, height=18 * mm) if resolved_logo else ""
+
+    hdr_center = [
+        Paragraph("DEPARTMENT OF ACADEMIC EXAMINATIONS • CONSOLIDATED RESULT REGISTER", kicker_style),
+        Paragraph(f"<b>{tuition_name}</b> — {title}", title_style),
+        Paragraph(f"{tagline}  |  {subtitle}", sub_style),
+    ]
+    if logo_img and seal_img:
+        hdr_tbl = Table([[logo_img, hdr_center, seal_img]], colWidths=[22 * mm, avail_w - 52 * mm, 30 * mm])
+    elif logo_img:
+        hdr_tbl = Table([[logo_img, hdr_center]], colWidths=[22 * mm, avail_w - 22 * mm])
+    else:
+        hdr_tbl = Table([[hdr_center]], colWidths=[avail_w])
+    hdr_tbl.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LINEBELOW", (0, 0), (-1, -1), 1.8, NAVY),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+    ]))
+    story.append(hdr_tbl)
+    story.append(Spacer(1, 5 * mm))
+
+    total_candidates = len(entries)
+    pass_cnt = sum(1 for e in entries if e.get("result_label", "PASS") != "FAIL")
+    dist_cnt = sum(1 for e in entries if e.get("result_label") == "DISTINCTION")
+    first_cnt = sum(1 for e in entries if e.get("result_label") == "FIRST CLASS")
+    pass_pct = round((pass_cnt / total_candidates) * 100, 1) if total_candidates else 0.0
+    top_pct = max((float(e.get("percentage", 0) or 0) for e in entries), default=0.0)
+
+    kpi_rows = [[
+        Paragraph(f"<b>Appeared:</b> {total_candidates}", cell_center),
+        Paragraph(f"<b>Passed:</b> <font color='#15803D'>{pass_cnt}</font>", cell_center),
+        Paragraph(f"<b>Distinction:</b> {dist_cnt}", cell_center),
+        Paragraph(f"<b>First Class:</b> {first_cnt}", cell_center),
+        Paragraph(f"<b>Pass Rate:</b> {pass_pct}%", cell_center),
+        Paragraph(f"<b>Highest %:</b> {top_pct:.2f}%", cell_center),
+    ]]
+    kpi_tbl = Table(kpi_rows, colWidths=[avail_w / 6.0] * 6)
+    kpi_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), LIGHT_BLUE),
+        ("BOX", (0, 0), (-1, -1), 0.8, ROYAL),
+        ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(kpi_tbl)
+    story.append(Spacer(1, 5 * mm))
+
+    headers = ["Sl.", "Reg. No.", "Student Name", "Class", "Examination", "Subject-Wise Marks", "Total", "%", "Grade", "Rank", "Result Status"]
+    weights = [0.04, 0.08, 0.13, 0.09, 0.11, 0.25, 0.08, 0.06, 0.05, 0.05, 0.06]
+    col_widths = [avail_w * w for w in weights]
+
+    tbl_rows = [[Paragraph(h, hdr_style) for h in headers]]
+    for idx, e in enumerate(entries, start=1):
+        res_lbl = str(e.get("result_label", "PASS"))
+        res_color = "#B91C1C" if res_lbl == "FAIL" else "#15803D"
+        rank_txt = f"#{e['rank']}/{e['total_in_class']}" if e.get("rank") else "-"
+        tbl_rows.append([
+            Paragraph(str(idx), cell_center),
+            Paragraph(f"<b>{e.get('student_code', '-')}</b>", cell_bold),
+            Paragraph(str(e.get("student_name", "-")), cell_bold),
+            Paragraph(str(e.get("class_name", "-")), cell_style),
+            Paragraph(str(e.get("exam_name", "-")), cell_style),
+            Paragraph(str(e.get("subjects_summary", "-")), cell_style),
+            Paragraph(f"<b>{e.get('total_obtained', 0):g}/{e.get('total_max', 0):g}</b>", cell_center),
+            Paragraph(f"{float(e.get('percentage', 0)):.2f}%", cell_center),
+            Paragraph(f"<b>{e.get('grade', '-')}</b>", cell_center),
+            Paragraph(rank_txt, cell_center),
+            Paragraph(f"<font color='{res_color}'><b>{res_lbl}</b></font>", cell_center),
+        ])
+    if len(tbl_rows) == 1:
+        tbl_rows.append([Paragraph("No student examination results available for selected filter.", cell_style)] + [Paragraph("", cell_style)] * (len(headers) - 1))
+
+    res_tbl = Table(tbl_rows, colWidths=col_widths, repeatRows=1)
+    res_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, LIGHT_BLUE]),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(res_tbl)
+    story.append(Spacer(1, 7 * mm))
+    story.append(
+        _build_digital_sig_flowable(
+            styles,
+            title=title,
+            director_name=director_name,
+            director_designation=director_designation,
+            signature_path=signature_path,
+            avail_w=avail_w,
+        )
+    )
+    doc.build(story)
+    return buf.getvalue()
 
 
 def generate_branded_table_pdf(
@@ -874,18 +1026,6 @@ def generate_question_paper_pdf(
             ]))
             story.append(ptbl)
             story.append(Spacer(1, 2 * mm))
-
-    story.append(Spacer(1, 8 * mm))
-    story.append(
-        _build_digital_sig_flowable(
-            styles,
-            title=title,
-            director_name=director_name,
-            director_designation=director_designation,
-            signature_path=signature_path,
-            avail_w=A4[0] - 36 * mm,
-        )
-    )
 
     wm_label = (watermark_text or "").strip()
     exam_wm = (exam_name or wm_label or title or "EXAMINATION").strip().upper()
