@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { RefreshCw, Download, Printer, FileCheck2, ArrowLeft, Share2, Megaphone } from "lucide-react";
-import api, { API_BASE_URL } from "../api/client";
+import api, { API_BASE_URL, resolveAssetUrl } from "../api/client";
 import { OfficialMarksCardSheet } from "../components/MarksCardModal";
 
 export default function ResultPortalPage() {
@@ -175,6 +175,36 @@ export default function ResultPortalPage() {
             <p className="text-xs text-slate-600">
               Examination results will appear automatically once declared by the Administrator.
             </p>
+          )}
+          {declaredInfo.announcements?.length > 0 && (
+            <div className="pt-2 border-t space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#7C1D24]">
+                Official Examination / Result Circulars &amp; Press Notices (PDF)
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2">
+                {declaredInfo.announcements.map((a) => (
+                  <div key={a.id} className="p-2.5 rounded-lg bg-slate-50 border flex items-start justify-between gap-2 text-xs">
+                    <div className="min-w-0">
+                      <div className="font-mono text-[10px] font-bold text-[#7C1D24]">
+                        {a.reference_number || `CIR-${a.id}`} • {(a.category || "NOTICE").replace(/_/g, " ")}
+                      </div>
+                      <div className="font-bold text-[#0A2463]">{a.title}</div>
+                      <p className="text-[11px] text-slate-600 line-clamp-2 mt-0.5">{a.content}</p>
+                    </div>
+                    {a.pdf_url && (
+                      <a
+                        href={resolveAssetUrl(a.pdf_url)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#0A2463] text-white font-bold shrink-0 text-[11px]"
+                      >
+                        <Download className="w-3.5 h-3.5" /> PDF
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
 

@@ -15,6 +15,9 @@ import {
   IndianRupee,
   HelpCircle,
   Landmark,
+  Award,
+  Check,
+  ExternalLink,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
 import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
@@ -168,6 +171,19 @@ export default function TeacherPortal() {
   });
   const [credsModal, setCredsModal] = useState(null);
   const [revals, setRevals] = useState([]);
+  const [certificates, setCertificates] = useState([]);
+  const [certForm, setCertForm] = useState({
+    certificate_type: "COURSE_COMPLETION",
+    title: "",
+    student_id: "",
+    student_name: "",
+    student_code: "",
+    student_phone: "",
+    class_name: "",
+    score_or_attendance: "",
+    achievement_details: "",
+    award_date: new Date().toISOString().slice(0, 10),
+  });
 
   const notify = (text, type = "success") => {
     setToast({ type, text });
@@ -176,7 +192,7 @@ export default function TeacherPortal() {
 
   const loadAll = async () => {
     try {
-      const [dRes, clsRes, sRes, exRes, qpRes, attHistRes, atmpRes, feeRes, salRes, rvRes] = await Promise.all([
+      const [dRes, clsRes, sRes, exRes, qpRes, attHistRes, atmpRes, feeRes, salRes, rvRes, certRes] = await Promise.all([
         api.get("/api/teacher/dashboard"),
         api.get("/api/teacher/classes"),
         api.get("/api/teacher/students"),
@@ -187,6 +203,7 @@ export default function TeacherPortal() {
         api.get("/api/teacher/fees/collections").catch(() => ({ data: { students: [], collections: [] } })),
         api.get("/api/teacher/salary").catch(() => ({ data: { bank_details: {}, payouts: [] } })),
         api.get("/api/teacher/revaluations").catch(() => ({ data: [] })),
+        api.get("/api/teacher/certificates").catch(() => ({ data: [] })),
       ]);
       setDash(dRes.data);
       const loadedClasses = clsRes.data.classes || [];
@@ -200,6 +217,7 @@ export default function TeacherPortal() {
       setFeeData(feeRes.data || { students: [], collections: [] });
       setSalaryData(salRes.data || { bank_details: {}, payouts: [] });
       setRevals(rvRes.data || []);
+      setCertificates(certRes.data || []);
       if (salRes.data?.bank_details) {
         setBankForm((prev) => ({ ...prev, ...salRes.data.bank_details }));
       }
@@ -473,6 +491,7 @@ export default function TeacherPortal() {
     { id: "salary", label: "Salary & Bank", icon: Landmark },
     { id: "papers", label: "Question Papers", icon: FilePlus2 },
     { id: "evaluate", label: "Test Evaluation", icon: CheckCircle },
+    { id: "certificates", label: "Certificates", icon: Award },
     { id: "guide", label: "How to Use", icon: HelpCircle },
   ];
 
@@ -663,6 +682,23 @@ export default function TeacherPortal() {
                       >
                         Collect Fee
                       </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm(`Permanently delete student ${s.student_name} (${s.student_code}) from the database?`)) return;
+                          try {
+                            const res = await api.delete(`/api/teacher/students/${s.id}?hard_delete=true`);
+                            notify(res.data.message);
+                            loadAll();
+                          } catch (err) {
+                            notify(err.response?.data?.detail || "Could not delete student.", "error");
+                          }
+                        }}
+                        className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 align-middle"
+                        title="Delete Student from Database"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -803,9 +839,9 @@ export default function TeacherPortal() {
           </div>
 
           <div className="bg-white rounded-2xl p-5 shadow-sm border">
-            <h3 className="font-bold text-navy-900 mb-3">Recent Attendance History</h3>
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs">
-              {attHistory.slice(0, 18).map((h) => (
+            <h3 className="font-bold text-navy-900 mb-3">Database Attendance Register ({attHistory.length} Records)</h3>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs max-h-96 overflow-y-auto pr-1">
+              {attHistory.map((h) => (
                 <div key={h.id} className="p-2.5 rounded-lg bg-slate-50 border flex justify-between">
                   <span>{h.attendance_date} • {h.student_code} {h.student_name}</span>
                   <span className={`font-bold ${h.status === "PRESENT" ? "text-emerald-700" : "text-red-600"}`}>{h.status}</span>
@@ -2441,6 +2477,235 @@ export default function TeacherPortal() {
                 ))}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* STUDENT CERTIFICATES (TEACHER CREATES -> ADMIN APPROVES & PUBLISHES) */}
+      {tab === "certificates" && (
+        <div className="space-y-6">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                const res = await api.post("/api/teacher/certificates", {
+                  ...certForm,
+                  student_id: certForm.student_id ? Number(certForm.student_id) : null,
+                  title: certForm.title.trim() || null,
+                  award_date: certForm.award_date || null,
+                });
+                notify(res.data.message);
+                setCertForm({
+                  certificate_type: "COURSE_COMPLETION",
+                  title: "",
+                  student_id: "",
+                  student_name: "",
+                  student_code: "",
+                  student_phone: "",
+                  class_name: "",
+                  score_or_attendance: "",
+                  achievement_details: "",
+                  award_date: new Date().toISOString().slice(0, 10),
+                });
+                loadAll();
+              } catch (err) {
+                notify(err.response?.data?.detail || "Could not create certificate.", "error");
+              }
+            }}
+            className="bg-white rounded-2xl p-5 shadow-sm border space-y-4"
+          >
+            <div>
+              <h3 className="font-bold text-navy-900 text-lg">Create Official Student Certificate (For Admin Approval)</h3>
+              <p className="text-xs text-slate-600">
+                Create Course Completion, Highest Scoring, or Good Attendance certificates by selecting a student OR typing any Student Name &amp; Number. Admin views, approves, and publishes them with AK Seal &amp; QR Verification.
+              </p>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 text-sm">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Certificate Type</label>
+                <select
+                  value={certForm.certificate_type}
+                  onChange={(e) => setCertForm({ ...certForm, certificate_type: e.target.value })}
+                  className="w-full rounded-lg border px-3 py-2"
+                >
+                  <option value="COURSE_COMPLETION">Course Completion Certificate</option>
+                  <option value="HIGHEST_SCORING">Highest Scoring Certificate</option>
+                  <option value="GOOD_ATTENDANCE">Good Attendance Certificate</option>
+                  <option value="ACADEMIC_MERIT">Academic Merit Certificate</option>
+                  <option value="CUSTOM">Custom Achievement Certificate</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Quick Pick Student (Optional)</label>
+                <select
+                  value={certForm.student_id}
+                  onChange={(e) => {
+                    const st = students.find((x) => String(x.id) === e.target.value);
+                    setCertForm({
+                      ...certForm,
+                      student_id: e.target.value,
+                      student_name: st ? st.student_name : certForm.student_name,
+                      student_code: st ? st.student_code : certForm.student_code,
+                      student_phone: st ? (st.student_phone || st.parent_phone || "") : certForm.student_phone,
+                      class_name: st ? `${st.class_name} (${st.section})` : certForm.class_name,
+                    });
+                  }}
+                  className="w-full rounded-lg border px-3 py-2"
+                >
+                  <option value="">-- Enter Manually or Pick Student --</option>
+                  {students.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.student_code} — {s.student_name} ({s.class_name})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Student Name *</label>
+                <input
+                  required
+                  placeholder="Enter Student Full Name"
+                  value={certForm.student_name}
+                  onChange={(e) => setCertForm({ ...certForm, student_name: e.target.value })}
+                  className="w-full rounded-lg border px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Student ID / Register No.</label>
+                <input
+                  placeholder="e.g. AK001A"
+                  value={certForm.student_code}
+                  onChange={(e) => setCertForm({ ...certForm, student_code: e.target.value })}
+                  className="w-full rounded-lg border px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Mobile Number (Student / Parent)</label>
+                <input
+                  placeholder="+91..."
+                  value={certForm.student_phone}
+                  onChange={(e) => setCertForm({ ...certForm, student_phone: e.target.value })}
+                  className="w-full rounded-lg border px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Class / Course Batch</label>
+                <input
+                  placeholder="e.g. Class 10 (A) / SSLC Science"
+                  value={certForm.class_name}
+                  onChange={(e) => setCertForm({ ...certForm, class_name: e.target.value })}
+                  className="w-full rounded-lg border px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Custom Heading (Optional)</label>
+                <input
+                  placeholder="Leave blank for standard heading"
+                  value={certForm.title}
+                  onChange={(e) => setCertForm({ ...certForm, title: e.target.value })}
+                  className="w-full rounded-lg border px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Score / Attendance Badge</label>
+                <input
+                  placeholder="e.g. 98.5% Topper / 100% Attendance"
+                  value={certForm.score_or_attendance}
+                  onChange={(e) => setCertForm({ ...certForm, score_or_attendance: e.target.value })}
+                  className="w-full rounded-lg border px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Award Date</label>
+                <input
+                  type="date"
+                  value={certForm.award_date}
+                  onChange={(e) => setCertForm({ ...certForm, award_date: e.target.value })}
+                  className="w-full rounded-lg border px-3 py-2"
+                />
+              </div>
+            </div>
+            <textarea
+              rows={2}
+              placeholder="Citation / Reason (e.g. For successfully completing Class 10 Mathematics & Science full syllabus with distinction)"
+              value={certForm.achievement_details}
+              onChange={(e) => setCertForm({ ...certForm, achievement_details: e.target.value })}
+              className="w-full rounded-lg border px-3 py-2 text-sm"
+            />
+            <button type="submit" className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-navy-900 hover:bg-royal-700 text-white text-sm font-bold">
+              <Award className="w-4 h-4 text-gold-400" /> Submit Certificate to Admin for Approval
+            </button>
+          </form>
+
+          <div className="bg-white rounded-2xl p-5 shadow-sm border space-y-3">
+            <h3 className="font-bold text-navy-900">All Certificates Stored in Database ({certificates.length})</h3>
+            {certificates.length === 0 ? (
+              <p className="text-xs text-slate-500">No certificates created yet.</p>
+            ) : (
+              <div className="space-y-2.5 text-xs">
+                {certificates.map((c) => (
+                  <div key={c.id} className="p-3.5 rounded-xl bg-slate-50 border flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-navy-900">{c.certificate_code}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded font-bold uppercase ${
+                            c.status === "PUBLISHED"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : c.status === "REJECTED"
+                              ? "bg-red-100 text-red-700"
+                              : "bg-amber-100 text-amber-800"
+                          }`}
+                        >
+                          {c.status}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-blue-50 text-royal-700 font-semibold">{c.certificate_type.replace(/_/g, " ")}</span>
+                      </div>
+                      <div className="font-bold text-sm text-navy-900 mt-1">
+                        {c.student_name} {c.student_code ? `(${c.student_code})` : ""} — {c.title}
+                      </div>
+                      <div className="text-slate-600 mt-0.5">
+                        {c.class_name || "All Batches"} {c.score_or_attendance ? `• ${c.score_or_attendance}` : ""} {c.student_phone ? `• Phone: ${c.student_phone}` : ""}
+                      </div>
+                      {c.reviewer_remarks && <div className="text-slate-500 mt-0.5">Admin Note: {c.reviewer_remarks}</div>}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => downloadAuthorizedFile(`/api/teacher/certificates/${c.id}/pdf`, `AK_Certificate_${c.certificate_code}.pdf`)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 text-white font-bold"
+                      >
+                        <Download className="w-3.5 h-3.5" /> Preview PDF
+                      </button>
+                      {c.verify_url && c.status === "PUBLISHED" && (
+                        <a
+                          href={`/verify?cert=${encodeURIComponent(c.certificate_code)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" /> Verify Link
+                        </a>
+                      )}
+                      {c.status !== "PUBLISHED" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.delete(`/api/teacher/certificates/${c.id}`);
+                            notify("Certificate deleted.");
+                            loadAll();
+                          }}
+                          className="p-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100"
+                          title="Delete Draft Certificate"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

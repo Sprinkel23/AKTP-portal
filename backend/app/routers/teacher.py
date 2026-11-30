@@ -30,6 +30,7 @@ from app.models import (
     SchoolClass,
     Student,
     StudentAnswer,
+    StudentCertificate,
     StudentEnrollment,
     StudentTestAttempt,
     Subject,
@@ -44,6 +45,7 @@ from app.schemas import (
     MarksBulkEntry,
     QuestionPaperCreate,
     RevaluationReviewRequest,
+    StudentCertificateCreateRequest,
     TeacherAiQuestionPaperRequest,
     TeacherAllSubjectsMarksEntry,
     TeacherBankDetailsUpdate,
@@ -54,13 +56,18 @@ from app.schemas import (
 )
 from app.security import create_signed_payload, hash_password, log_audit, require_roles
 from app.services.helpers import (
+    CERTIFICATE_TYPE_TITLES,
+    build_certificate_pdf_bytes,
     compute_class_rank,
     compute_grade,
     generate_next_student_code,
     generate_unique_password,
     get_or_create_settings,
+    hard_delete_student_record,
     list_revaluations_serialized,
+    next_certificate_code,
     process_revaluation_review,
+    serialize_certificate,
 )
 from app.services.notifications import (
     build_direct_links,
@@ -227,7 +234,7 @@ def list_assigned_students(
                     "grade": m.grade,
                     "status": m.status,
                 }
-                for m in marks[:6]
+                for m in marks
             ],
         })
     return out
@@ -375,6 +382,31 @@ def teacher_add_student(
             "parent_is_new": parent_is_new,
         },
     }
+
+
+@router.delete("/students/{student_id}")
+def teacher_delete_student(
+    student_id: int,
+    hard_delete: bool = True,
+    request: Request = None,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    st = db.query(Student).filter(Student.id == student_id).first()
+    if not st:
+        raise HTTPException(status_code=404, detail="Student not found.")
+    if hard_delete:
+        code = hard_delete_student_record(db, st)
+        log_audit(db, current_user.id, "TEACHER_DELETE_STUDENT", "student", code, {"teacher": t.teacher_code}, request)
+        db.commit()
+        return {"message": f"Student {code} permanently deleted from database."}
+    st.is_active = False
+    if st.user:
+        st.user.is_active = False
+    log_audit(db, current_user.id, "TEACHER_DEACTIVATE_STUDENT", "student", st.student_code, {"teacher": t.teacher_code}, request)
+    db.commit()
+    return {"message": f"Student {st.student_code} deactivated."}
 
 
 @router.get("/results-pdf")
@@ -642,7 +674,6 @@ def attendance_history(
         q = q.filter(Attendance.class_id == class_id)
     rows = (
         q.order_by(Attendance.attendance_date.desc(), Attendance.student_id.asc())
-        .limit(200)
         .all()
     )
     return [
@@ -2051,6 +2082,7 @@ def download_question_paper_pdf(
         exam_name=qp.examination.name if qp.examination else qp.title,
         confidential_mode=False,
         downloaded_at_str=_fmt_ist(datetime.utcnow()),
+        subject_code=qp.subject.code if qp.subject else None,
         questions=[
             {
                 "question_type": q.question_type,
@@ -2164,3 +2196,109 @@ def teacher_review_revaluation(
         reviewer_user=current_user,
         request=request,
     )
+
+
+# ---------------- STUDENT CERTIFICATES (TEACHER CREATES -> ADMIN APPROVES & PUBLISHES) ----------------
+
+@router.get("/certificates")
+def teacher_list_certificates(current_user: User = Depends(require_roles(["teacher"])), db: Session = Depends(get_db)):
+    rows = db.query(StudentCertificate).order_by(StudentCertificate.created_at.desc()).all()
+    return [serialize_certificate(c) for c in rows]
+
+
+@router.post("/certificates")
+def teacher_create_certificate(
+    payload: StudentCertificateCreateRequest,
+    request: Request,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    ctype = (payload.certificate_type or "COURSE_COMPLETION").strip().upper()
+    if ctype not in CERTIFICATE_TYPE_TITLES:
+        ctype = "CUSTOM"
+
+    st = None
+    if payload.student_id:
+        st = db.query(Student).filter(Student.id == payload.student_id).first()
+    elif payload.student_code:
+        st = db.query(Student).filter(func.upper(Student.student_code) == payload.student_code.strip().upper()).first()
+
+    st_name = (payload.student_name or (st.student_name if st else "") or "").strip()
+    if not st_name:
+        raise HTTPException(status_code=400, detail="Enter student name or select a student.")
+
+    st_code = (payload.student_code or (st.student_code if st else "") or "").strip().upper() or None
+    st_phone = (payload.student_phone or (st.student_phone if st else None) or (st.parent_phone if st else None) or "").strip() or None
+    cls_name = (
+        (payload.class_name or (f"{st.school_class.name} ({st.section})" if st and st.school_class else "") or "")
+        .strip()
+        or None
+    )
+    title = (payload.title or "").strip() or CERTIFICATE_TYPE_TITLES.get(ctype, "Certificate of Achievement")
+    cert_code = next_certificate_code(db)
+
+    cert = StudentCertificate(
+        certificate_code=cert_code,
+        certificate_type=ctype,
+        title=title,
+        student_id=st.id if st else None,
+        student_name=st_name,
+        student_code=st_code,
+        student_phone=st_phone,
+        class_name=cls_name,
+        achievement_details=(payload.achievement_details or "").strip() or None,
+        score_or_attendance=(payload.score_or_attendance or "").strip() or None,
+        award_date=payload.award_date or date.today(),
+        status="PENDING",
+        created_by_user_id=current_user.id,
+    )
+    db.add(cert)
+    db.flush()
+    dispatch_group_workflow_event(
+        db,
+        event_type="CERTIFICATE_SUBMITTED",
+        title="New Certificate Pending Admin Approval",
+        message=f"{t.teacher_name} created {cert.title} ({cert.certificate_code}) for {cert.student_name}. Pending Admin approval & publish.",
+        entity_id=cert.certificate_code,
+    )
+    log_audit(db, current_user.id, "CREATE_CERTIFICATE", "certificate", cert.certificate_code, {"type": ctype}, request)
+    db.commit()
+    db.refresh(cert)
+    return {
+        "certificate": serialize_certificate(cert),
+        "message": f"Certificate {cert.certificate_code} created for {cert.student_name} and sent to Admin for Approval & Publishing.",
+    }
+
+
+@router.get("/certificates/{cert_id}/pdf")
+def teacher_download_certificate_pdf(
+    cert_id: int,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    cert = db.query(StudentCertificate).filter(StudentCertificate.id == cert_id).first()
+    if not cert:
+        raise HTTPException(status_code=404, detail="Certificate not found.")
+    pdf_bytes = build_certificate_pdf_bytes(db, cert)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="AK_Certificate_{cert.certificate_code}.pdf"'},
+    )
+
+
+@router.delete("/certificates/{cert_id}")
+def teacher_delete_certificate(
+    cert_id: int,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    cert = db.query(StudentCertificate).filter(StudentCertificate.id == cert_id).first()
+    if not cert:
+        raise HTTPException(status_code=404, detail="Certificate not found.")
+    if cert.status == "PUBLISHED":
+        raise HTTPException(status_code=400, detail="Published certificates can only be removed by Administrator.")
+    db.delete(cert)
+    db.commit()
+    return {"message": f"Certificate {cert.certificate_code} deleted."}

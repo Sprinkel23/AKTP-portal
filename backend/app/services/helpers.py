@@ -337,3 +337,239 @@ def process_revaluation_review(
         "dispatches": dispatches,
         "message": f"Approved {req_row.request_type.replace('_', ' ')} and updated marks.",
     }
+
+
+PUBLIC_BACKEND_BASE_URL = "https://aktp-backend-production.up.railway.app"
+PUBLIC_PORTAL_BASE_URL = "https://aktp-portal.netlify.app"
+
+CERTIFICATE_TYPE_TITLES = {
+    "COURSE_COMPLETION": "Certificate of Course Completion",
+    "HIGHEST_SCORING": "Certificate of Academic Excellence (Highest Scorer)",
+    "GOOD_ATTENDANCE": "Certificate of Outstanding Attendance",
+    "ACADEMIC_MERIT": "Certificate of Academic Merit",
+    "CUSTOM": "Certificate of Achievement",
+}
+
+
+def hard_delete_student_record(db: Session, st: Student) -> str:
+    """Permanently delete a student and all dependent database records cleanly."""
+    from app.models import (
+        Attendance,
+        AuditLog,
+        Fee,
+        Mark,
+        Notification,
+        Payment,
+        RevaluationRequest,
+        StudentAnswer,
+        StudentCertificate,
+        StudentEnrollment,
+        StudentTestAttempt,
+    )
+
+    code = st.student_code
+    user = st.user
+    attempt_ids = [r[0] for r in db.query(StudentTestAttempt.id).filter(StudentTestAttempt.student_id == st.id).all()]
+    if attempt_ids:
+        db.query(StudentAnswer).filter(StudentAnswer.attempt_id.in_(attempt_ids)).delete(synchronize_session=False)
+    db.query(StudentTestAttempt).filter(StudentTestAttempt.student_id == st.id).delete()
+    db.query(RevaluationRequest).filter(RevaluationRequest.student_id == st.id).delete()
+    db.query(StudentCertificate).filter(StudentCertificate.student_id == st.id).update({"student_id": None})
+    db.query(Notification).filter(Notification.student_id == st.id).delete()
+    db.query(Attendance).filter(Attendance.student_id == st.id).delete()
+    db.query(Mark).filter(Mark.student_id == st.id).delete()
+    db.query(Payment).filter(Payment.student_id == st.id).delete()
+    db.query(Fee).filter(Fee.student_id == st.id).delete()
+    db.query(StudentEnrollment).filter(StudentEnrollment.student_id == st.id).delete()
+    db.delete(st)
+    if user:
+        db.query(AuditLog).filter(AuditLog.user_id == user.id).update({"user_id": None})
+        db.delete(user)
+    return code
+
+
+def next_certificate_code(db: Session) -> str:
+    from datetime import datetime
+    from app.models import StudentCertificate
+
+    year = datetime.utcnow().year
+    prefix = f"AKCERT-{year}-"
+    existing = db.query(StudentCertificate.certificate_code).filter(StudentCertificate.certificate_code.like(f"{prefix}%")).all()
+    nums = []
+    for (c,) in existing:
+        try:
+            nums.append(int(c.split("-")[-1]))
+        except Exception:
+            pass
+    return f"{prefix}{max(nums, default=0) + 1:04d}"
+
+
+def next_circular_reference(db: Session) -> str:
+    from datetime import datetime
+    from app.models import Announcement
+
+    year = datetime.utcnow().year
+    prefix = f"AKTP/CIR/{year}/"
+    existing = db.query(Announcement.reference_number).filter(Announcement.reference_number.like(f"{prefix}%")).all()
+    nums = []
+    for (r,) in existing:
+        if not r:
+            continue
+        try:
+            nums.append(int(r.split("/")[-1]))
+        except Exception:
+            pass
+    return f"{prefix}{max(nums, default=0) + 1:03d}"
+
+
+def serialize_certificate(c) -> dict:
+    from app.security import create_signed_payload
+
+    token = None
+    if c.status == "PUBLISHED":
+        token = create_signed_payload({"typ": "cert", "cert_id": c.id, "code": c.certificate_code}, expire_minutes=60 * 24 * 365)
+    return {
+        "id": c.id,
+        "certificate_code": c.certificate_code,
+        "certificate_type": c.certificate_type,
+        "title": c.title,
+        "student_id": c.student_id,
+        "student_name": c.student_name,
+        "student_code": c.student_code,
+        "student_phone": c.student_phone,
+        "class_name": c.class_name,
+        "achievement_details": c.achievement_details,
+        "score_or_attendance": c.score_or_attendance,
+        "award_date": c.award_date.isoformat() if c.award_date else None,
+        "status": c.status,
+        "reviewer_remarks": c.reviewer_remarks,
+        "created_by_name": c.created_by.full_name if c.created_by else "Teacher",
+        "reviewed_by_name": c.reviewed_by.full_name if c.reviewed_by else None,
+        "published_at": c.published_at.isoformat() if c.published_at else None,
+        "created_at": c.created_at.isoformat(),
+        "verify_url": f"{PUBLIC_PORTAL_BASE_URL}/verify?cert={c.certificate_code}",
+        "download_token": token,
+        "public_pdf_url": f"{PUBLIC_BACKEND_BASE_URL}/api/public/certificate/pdf?token={token}" if token else None,
+    }
+
+
+def build_certificate_pdf_bytes(db: Session, cert) -> bytes:
+    from datetime import date
+    from app.services.pdf_generator import generate_student_certificate_pdf
+
+    settings = get_or_create_settings(db)
+    award_str = (cert.award_date or date.today()).strftime("%d %b %Y")
+    return generate_student_certificate_pdf(
+        tuition_name=settings.tuition_name,
+        tagline=settings.tagline,
+        director_name=settings.director_name,
+        director_designation=settings.director_designation,
+        logo_path=settings.logo_path,
+        signature_path=settings.director_signature_path,
+        address=settings.address,
+        phone=settings.phone,
+        certificate_code=cert.certificate_code,
+        certificate_type=cert.certificate_type,
+        title=cert.title,
+        student_name=cert.student_name,
+        student_code=cert.student_code or cert.certificate_code,
+        class_name=cert.class_name or "",
+        achievement_details=cert.achievement_details or "",
+        score_or_attendance=cert.score_or_attendance or "",
+        award_date_str=award_str,
+        verify_base_url=f"{PUBLIC_PORTAL_BASE_URL}/verify",
+    )
+
+
+def build_circular_pdf_bytes(db: Session, ann) -> bytes:
+    from datetime import date
+    from app.services.pdf_generator import generate_official_circular_pdf
+
+    settings = get_or_create_settings(db)
+    ref_no = ann.reference_number or f"AKTP/CIR/{ann.created_at.year}/{ann.id:03d}"
+    return generate_official_circular_pdf(
+        tuition_name=settings.tuition_name,
+        tagline=settings.tagline,
+        director_name=settings.director_name,
+        director_designation=settings.director_designation,
+        logo_path=settings.logo_path,
+        signature_path=settings.director_signature_path,
+        address=settings.address,
+        phone=settings.phone,
+        email=settings.email,
+        reference_number=ref_no,
+        issue_date_str=(ann.created_at.date() if ann.created_at else date.today()).strftime("%d %b %Y"),
+        category=ann.category,
+        title=ann.title,
+        content=ann.content,
+        target_audience=ann.target_audience,
+        event_date_str=ann.event_date.strftime("%d %b %Y") if ann.event_date else None,
+        portal_url=f"{PUBLIC_PORTAL_BASE_URL}/results",
+    )
+
+
+def dispatch_official_circular_notifications(
+    db: Session,
+    ann,
+    *,
+    channel: str = "WHATSAPP",
+    class_id: Optional[int] = None,
+    custom_note: Optional[str] = None,
+) -> list[dict]:
+    from datetime import datetime
+    from app.services.notifications import build_direct_links, dispatch_group_workflow_event, send_notification
+
+    q = db.query(Student).filter(Student.is_active == True)
+    if class_id:
+        q = q.filter(Student.class_id == class_id)
+    students = q.all()
+
+    ref_no = ann.reference_number or f"AKTP/CIR/{ann.created_at.year}/{ann.id:03d}"
+    pdf_url = f"{PUBLIC_BACKEND_BASE_URL}/api/public/announcements/{ann.id}/pdf"
+    channels = ["SMS", "WHATSAPP"] if channel.upper() == "BOTH" else [channel.upper()]
+    dispatches = []
+    seen_phones = set()
+    ts = int(datetime.utcnow().timestamp())
+
+    for st in students:
+        msg = (
+            f"AK TUITION OFFICIAL CIRCULAR ({ref_no})\n"
+            f"Subject: {ann.title}\n"
+            f"Student: {st.student_name} ({st.student_code})\n"
+            + (f"Note: {custom_note.strip()}\n" if custom_note and custom_note.strip() else "")
+            + f"{ann.content[:180]}\n"
+            + f"Official Circular PDF: {pdf_url}"
+        )
+        for raw_phone in (st.parent_phone, st.student_phone):
+            clean_p = (raw_phone or "").strip()
+            tail = "".join(ch for ch in clean_p if ch.isdigit())[-10:]
+            if not clean_p or not tail or tail in seen_phones:
+                continue
+            seen_phones.add(tail)
+            for ch in channels:
+                send_notification(
+                    db,
+                    recipient_phone=clean_p,
+                    channel=ch,
+                    notification_type="OFFICIAL_CIRCULAR",
+                    message=msg,
+                    dedup_key=f"CIR_{ann.id}_{ch}_{tail}_{ts}",
+                    recipient_user_id=st.user_id,
+                    student_id=st.id,
+                )
+            dispatches.append({
+                "student_code": st.student_code,
+                "student_name": st.student_name,
+                "phone": clean_p,
+                "pdf_url": pdf_url,
+                **build_direct_links(clean_p, msg),
+            })
+
+    dispatch_group_workflow_event(
+        db,
+        event_type="OFFICIAL_CIRCULAR_PDF",
+        title=f"Official Notification ({ref_no}): {ann.title}",
+        message=f"{ann.content[:220]}\nOfficial Circular PDF: {pdf_url}",
+        entity_id=str(ann.id),
+    )
+    return dispatches

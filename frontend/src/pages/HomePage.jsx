@@ -7,6 +7,7 @@ import {
   Calendar,
   CheckCircle2,
   ClipboardList,
+  Download,
   GraduationCap,
   Mail,
   MapPin,
@@ -471,8 +472,8 @@ export default function HomePage() {
               <Newspaper className="w-5 h-5 text-gold-600" />
               <h3 className="font-display font-bold text-lg text-navy-900">Latest News & Notices</h3>
             </div>
-            <div className="space-y-3">
-              {(newsItems.length ? newsItems : announcements).slice(0, 4).map((a) => (
+            <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+              {(newsItems.length ? newsItems : announcements).map((a) => (
                 <div key={a.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex gap-3 items-start">
                   {a.image_path && (
                     <img
@@ -482,11 +483,24 @@ export default function HomePage() {
                     />
                   )}
                   <div className="min-w-0 flex-1">
-                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-navy-900 text-gold-400">
-                      {a.category.replace("_", " ")}
-                    </span>
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded bg-navy-900 text-gold-400">
+                        {a.category.replace(/_/g, " ")}
+                      </span>
+                      {a.reference_number && <span className="text-[10px] font-mono text-slate-500">{a.reference_number}</span>}
+                    </div>
                     <div className="font-bold text-navy-900 text-sm mt-1.5">{a.title}</div>
                     <p className="text-xs text-slate-600 mt-1">{a.content}</p>
+                    {a.pdf_url && (
+                      <a
+                        href={resolveAssetUrl(a.pdf_url)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 mt-2 px-2.5 py-1 rounded-lg bg-navy-900 text-white text-[11px] font-bold"
+                      >
+                        <Download className="w-3 h-3 text-gold-400" /> Official Circular PDF
+                      </a>
+                    )}
                   </div>
                 </div>
               ))}
@@ -497,10 +511,10 @@ export default function HomePage() {
           <div id="events" className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
             <div className="flex items-center gap-2 mb-4">
               <Sparkles className="w-5 h-5 text-royal-600" />
-              <h3 className="font-display font-bold text-lg text-navy-900">Upcoming Events</h3>
+              <h3 className="font-display font-bold text-lg text-navy-900">Upcoming Events &amp; Circulars</h3>
             </div>
-            <div className="space-y-3">
-              {(eventItems.length ? eventItems : announcements).slice(0, 4).map((a) => (
+            <div className="space-y-3 max-h-[420px] overflow-y-auto pr-1">
+              {(eventItems.length ? eventItems : announcements).map((a) => (
                 <div key={a.id} className="p-3.5 rounded-xl bg-amber-50/60 border border-gold-400/40 flex gap-3 items-start">
                   {a.image_path && (
                     <img
@@ -511,11 +525,21 @@ export default function HomePage() {
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between text-[11px] font-semibold text-gold-600">
-                      <span>{a.category.replace("_", " ")}</span>
+                      <span>{a.category.replace(/_/g, " ")}</span>
                       {a.event_date && <span>{a.event_date}</span>}
                     </div>
                     <div className="font-bold text-navy-900 text-sm mt-1">{a.title}</div>
                     <p className="text-xs text-slate-600 mt-1">{a.content}</p>
+                    {a.pdf_url && (
+                      <a
+                        href={resolveAssetUrl(a.pdf_url)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 mt-2 px-2.5 py-1 rounded-lg bg-navy-900 text-white text-[11px] font-bold"
+                      >
+                        <Download className="w-3 h-3 text-gold-400" /> Official Circular PDF
+                      </a>
+                    )}
                   </div>
                 </div>
               ))}

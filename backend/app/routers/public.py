@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import GEMINI_API_KEY
 from app.database import get_db
-from app.models import Announcement, Attendance, Examination, Fee, Mark, OtpCode, Parent, Payment, QuestionPaper, ResultApproval, SchoolClass, Student, Subject, Teacher, TeacherSalaryPayout, User
+from app.models import Announcement, Attendance, Examination, Fee, Mark, OtpCode, Parent, Payment, QuestionPaper, ResultApproval, SchoolClass, Student, StudentCertificate, Subject, Teacher, TeacherSalaryPayout, User
 from app.schemas import (
     AiAssistantRequest,
     ContactInquiryRequest,
@@ -19,11 +19,14 @@ from app.schemas import (
 )
 from app.security import create_signed_payload, decode_signed_payload, get_optional_user, log_audit
 from app.services.helpers import (
+    build_certificate_pdf_bytes,
+    build_circular_pdf_bytes,
     compute_class_rank,
     compute_grade,
     create_revaluation_request_record,
     get_or_create_settings,
     list_revaluations_serialized,
+    serialize_certificate,
 )
 from app.services.notifications import build_direct_links, send_notification
 from app.services.pdf_generator import _doc_signature_hash, generate_fee_receipt_pdf, generate_marks_card_pdf, generate_salary_slip_pdf, number_to_words, result_division
@@ -41,7 +44,6 @@ def get_public_home(db: Session = Depends(get_db)):
         db.query(Announcement)
         .filter(Announcement.is_published == True, Announcement.target_audience.in_(["PUBLIC", "ALL"]))
         .order_by(Announcement.created_at.desc())
-        .limit(20)
         .all()
     )
     upcoming_exams = (
@@ -103,10 +105,13 @@ def get_public_home(db: Session = Depends(get_db)):
                 "id": a.id,
                 "title": a.title,
                 "category": a.category,
+                "reference_number": a.reference_number or f"AKTP/CIR/{a.created_at.year}/{a.id:03d}",
+                "is_official_circular": bool(getattr(a, "is_official_circular", True)),
                 "content": a.content,
                 "event_date": a.event_date.isoformat() if a.event_date else None,
                 "is_featured": a.is_featured,
                 "image_path": a.image_path,
+                "pdf_url": f"/api/public/announcements/{a.id}/pdf",
                 "created_at": a.created_at.isoformat(),
             }
             for a in announcements
@@ -420,9 +425,11 @@ def get_announced_results_status(db: Session = Depends(get_db)):
     )
     result_notices = (
         db.query(Announcement)
-        .filter(Announcement.is_published == True, Announcement.category == "RESULT")
+        .filter(
+            Announcement.is_published == True,
+            Announcement.target_audience.in_(["PUBLIC", "ALL", "STUDENTS", "PARENTS"]),
+        )
         .order_by(Announcement.created_at.desc())
-        .limit(10)
         .all()
     )
     return {
@@ -444,12 +451,66 @@ def get_announced_results_status(db: Session = Depends(get_db)):
             {
                 "id": a.id,
                 "title": a.title,
+                "category": a.category,
+                "reference_number": a.reference_number or f"AKTP/CIR/{a.created_at.year}/{a.id:03d}",
+                "is_official_circular": bool(getattr(a, "is_official_circular", True)),
                 "content": a.content,
+                "event_date": a.event_date.isoformat() if a.event_date else None,
                 "image_path": a.image_path,
+                "pdf_url": f"/api/public/announcements/{a.id}/pdf",
                 "created_at": a.created_at.isoformat(),
             }
             for a in result_notices
         ],
+    }
+
+
+@router.get("/announcements/{ann_id}/pdf")
+def public_download_official_circular_pdf(ann_id: int, db: Session = Depends(get_db)):
+    ann = db.query(Announcement).filter(Announcement.id == ann_id, Announcement.is_published == True).first()
+    if not ann:
+        raise HTTPException(status_code=404, detail="Official notification / circular not found.")
+    pdf_bytes = build_circular_pdf_bytes(db, ann)
+    safe_ref = (ann.reference_number or f"CIR-{ann.id}").replace("/", "_")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="AK_Official_Circular_{safe_ref}.pdf"'},
+    )
+
+
+@router.get("/certificate/pdf")
+def public_download_certificate_pdf(token: str = Query(...), db: Session = Depends(get_db)):
+    data = decode_signed_payload(token)
+    cert_id = data.get("cert_id")
+    if data.get("typ") != "cert" or not cert_id:
+        raise HTTPException(status_code=400, detail="Invalid or expired certificate download link.")
+    cert = db.query(StudentCertificate).filter(StudentCertificate.id == int(cert_id), StudentCertificate.status == "PUBLISHED").first()
+    if not cert:
+        raise HTTPException(status_code=404, detail="Published certificate not found.")
+    pdf_bytes = build_certificate_pdf_bytes(db, cert)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="AK_Certificate_{cert.certificate_code}.pdf"'},
+    )
+
+
+@router.get("/verify-certificate")
+def public_verify_certificate(cert: str = Query(...), db: Session = Depends(get_db)):
+    row = (
+        db.query(StudentCertificate)
+        .filter(func.upper(StudentCertificate.certificate_code) == cert.strip().upper(), StudentCertificate.status == "PUBLISHED")
+        .first()
+    )
+    if not row:
+        raise HTTPException(status_code=404, detail="Verified published certificate not found for this code.")
+    settings = get_or_create_settings(db)
+    ser = serialize_certificate(row)
+    return {
+        **ser,
+        "tuition_name": settings.tuition_name,
+        "director_name": settings.director_name,
     }
 
 

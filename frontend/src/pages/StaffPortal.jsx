@@ -9,9 +9,12 @@ import {
   ShieldCheck,
   Clock,
   Search,
+  KeyRound,
+  Eye,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
 import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
+import QuestionPaperPreviewModal from "../components/QuestionPaperPreviewModal";
 import api, { downloadAuthorizedFile } from "../api/client";
 
 export default function StaffPortal() {
@@ -63,6 +66,9 @@ export default function StaffPortal() {
     remarks: "",
   });
   const [lastFeeReceipt, setLastFeeReceipt] = useState(null);
+  const [pinMap, setPinMap] = useState({});
+  const [previewQp, setPreviewQp] = useState(null);
+  const [previewPin, setPreviewPin] = useState("");
 
   const notify = (text, type = "success") => {
     setToast({ type, text });
@@ -870,43 +876,120 @@ export default function StaffPortal() {
           <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 text-xs text-amber-950 flex items-start gap-3">
             <ShieldCheck className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
             <div>
-              <div className="font-bold text-sm">Confidential Examination Question Paper Archive</div>
+              <div className="font-bold text-sm">Authorized Staff Confidential Question Paper Vault (PIN Protected)</div>
               <p className="mt-0.5">
-                Every Staff PDF download automatically embeds <strong>3 parallel non-overlapping diagonal watermarks</strong> (<strong>CONFIDENTIAL</strong>, <strong>Exam Name</strong>, and <strong>Download Timestamp</strong>), faculty submitted timestamp, and a <strong>Verification QR Code on every page</strong>.
+                Only Administrator-approved papers appear here. Enter the <strong>6-digit Secure PIN</strong> issued by Admin to unlock Standard Selectable Preview or download the PDF (stamping light transparent Subject/AK watermarks, download timestamp, and page QR verification).
               </p>
             </div>
           </div>
 
           <div className="grid sm:grid-cols-2 gap-4">
-            {papers.map((p) => (
-              <div key={p.id} className="bg-white rounded-2xl p-5 shadow-sm border flex flex-col justify-between gap-3">
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-[#081B4B]">AKQP-{p.id}</span>
-                    <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
-                      <Clock className="w-3.5 h-3.5" /> Submitted: {p.submitted_at_label}
-                    </span>
+            {papers.map((p) => {
+              const enteredPin = pinMap[p.id] || "";
+              return (
+                <div key={p.id} className="bg-white rounded-2xl p-5 shadow-sm border flex flex-col justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-[#081B4B]">AKQP-{p.id}</span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 uppercase">Admin Approved</span>
+                      </div>
+                      <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
+                        <Clock className="w-3.5 h-3.5" /> Approved: {p.approved_at_label || p.submitted_at_label}
+                      </span>
+                    </div>
+                    <h4 className="font-bold text-[#081B4B] text-base mt-2">{p.title}</h4>
+                    <div className="text-xs text-slate-600 mt-1 space-y-0.5">
+                      <div>Exam: <strong>{p.exam_name}</strong></div>
+                      <div>{p.class_name} • {p.subject_name} ({p.subject_code}) • {p.question_count} Questions • {p.total_marks} Marks ({p.duration_minutes} mins)</div>
+                      <div>Prepared by: <strong>{p.teacher_name}</strong> • Teacher Sent: {p.submitted_at_label}</div>
+                      {p.staff_downloaded_at_label && (
+                        <div className="text-[11px] font-semibold text-royal-700">
+                          Last Downloaded: {p.staff_downloaded_at_label} by {p.staff_downloaded_by} ({p.staff_download_count}x)
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <h4 className="font-bold text-[#081B4B] text-base mt-2">{p.title}</h4>
-                  <div className="text-xs text-slate-600 mt-1 space-y-0.5">
-                    <div>Exam: <strong>{p.exam_name}</strong></div>
-                    <div>{p.class_name} • {p.subject_name} • {p.question_count} Questions • {p.total_marks} Marks ({p.duration_minutes} mins)</div>
-                    <div>Prepared by: <strong>{p.teacher_name}</strong></div>
+                  <div className="space-y-2 pt-2 border-t">
+                    <div className="flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-slate-500 shrink-0" />
+                      <input
+                        placeholder="Enter 6-digit Admin Secure PIN"
+                        value={enteredPin}
+                        onChange={(e) => setPinMap({ ...pinMap, [p.id]: e.target.value })}
+                        className="w-full rounded-lg border px-3 py-1.5 text-xs font-mono tracking-wider"
+                      />
+                    </div>
+                    <div className="grid sm:grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!enteredPin.trim()) {
+                            notify("Enter the 6-digit Secure PIN issued by Administrator first.", "error");
+                            return;
+                          }
+                          try {
+                            const res = await api.post(`/api/staff/question-papers/${p.id}/preview`, { pin: enteredPin.trim() });
+                            setPreviewQp(res.data);
+                            setPreviewPin(enteredPin.trim());
+                          } catch (err) {
+                            notify(err.response?.data?.detail || "Invalid PIN.", "error");
+                          }
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#081B4B] hover:bg-royal-700 text-white text-xs font-bold"
+                      >
+                        <Eye className="w-4 h-4" /> Unlock Selectable Text
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!enteredPin.trim()) {
+                            notify("Enter the 6-digit Secure PIN issued by Administrator first.", "error");
+                            return;
+                          }
+                          try {
+                            await downloadAuthorizedFile(
+                              `/api/staff/question-papers/${p.id}/pdf?pin=${encodeURIComponent(enteredPin.trim())}`,
+                              `AK_CONFIDENTIAL_QP_${p.id}.pdf`
+                            );
+                            notify(`Question paper AKQP-${p.id} downloaded cleanly!`);
+                            loadAll();
+                          } catch (err) {
+                            notify(err.response?.data?.detail || "Invalid Secure PIN or download failed.", "error");
+                          }
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white text-xs font-bold"
+                      >
+                        <Download className="w-4 h-4" /> Verify PIN &amp; Download PDF
+                      </button>
+                    </div>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => downloadAuthorizedFile(`/api/staff/question-papers/${p.id}/pdf`, `AK_CONFIDENTIAL_QP_${p.id}.pdf`)}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white text-xs font-bold"
-                >
-                  <Download className="w-4 h-4" /> Download Confidential PDF (3-Lane Watermark + QR)
-                </button>
-              </div>
-            ))}
+              );
+            })}
             {papers.length === 0 && (
-              <div className="sm:col-span-2 bg-white rounded-2xl p-8 text-center text-slate-500 border">No question papers submitted by teachers yet.</div>
+              <div className="sm:col-span-2 bg-white rounded-2xl p-8 text-center text-slate-500 border">
+                No Admin-approved question papers dispatched yet. Once Admin approves a paper and issues a Secure PIN, it appears here.
+              </div>
             )}
           </div>
+
+          <QuestionPaperPreviewModal
+            paper={previewQp}
+            onClose={() => setPreviewQp(null)}
+            onCopied={(msg) => notify(msg)}
+            onDownloadPdf={async () => {
+              try {
+                await downloadAuthorizedFile(
+                  `/api/staff/question-papers/${previewQp.id}/pdf?pin=${encodeURIComponent(previewPin)}`,
+                  `AK_CONFIDENTIAL_QP_${previewQp.id}.pdf`
+                );
+                loadAll();
+              } catch (err) {
+                notify(err.response?.data?.detail || "Download failed.", "error");
+              }
+            }}
+          />
         </div>
       )}
 

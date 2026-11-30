@@ -15,17 +15,20 @@ from app.models import (
     QuestionPaper,
     Student,
     StudentAnswer,
+    StudentCertificate,
     StudentTestAttempt,
     User,
 )
 from app.schemas import RevaluationCreateRequest, TestAttemptSubmit
 from app.security import require_roles
 from app.services.helpers import (
+    build_certificate_pdf_bytes,
     compute_class_rank,
     compute_grade,
     create_revaluation_request_record,
     get_or_create_settings,
     list_revaluations_serialized,
+    serialize_certificate,
 )
 from app.services.pdf_generator import (
     generate_branded_table_pdf,
@@ -615,3 +618,33 @@ def create_student_revaluation(
         reason=payload.reason,
     )
     return {"item": item, "message": f"{item['request_type'].replace('_', ' ').title()} request submitted (#{item['id']})."}
+
+
+@router.get("/certificates")
+def list_student_certificates(current_user: User = Depends(require_roles(["student"])), db: Session = Depends(get_db)):
+    st = _get_student(current_user, db)
+    rows = (
+        db.query(StudentCertificate)
+        .filter(StudentCertificate.status == "PUBLISHED", StudentCertificate.student_id == st.id)
+        .order_by(StudentCertificate.published_at.desc(), StudentCertificate.id.desc())
+        .all()
+    )
+    return [serialize_certificate(c) for c in rows]
+
+
+@router.get("/certificates/{cert_id}/pdf")
+def download_student_certificate_pdf(cert_id: int, current_user: User = Depends(require_roles(["student"])), db: Session = Depends(get_db)):
+    st = _get_student(current_user, db)
+    cert = (
+        db.query(StudentCertificate)
+        .filter(StudentCertificate.id == cert_id, StudentCertificate.student_id == st.id, StudentCertificate.status == "PUBLISHED")
+        .first()
+    )
+    if not cert:
+        raise HTTPException(status_code=404, detail="Published certificate not found.")
+    pdf_bytes = build_certificate_pdf_bytes(db, cert)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="AK_Certificate_{cert.certificate_code}.pdf"'},
+    )

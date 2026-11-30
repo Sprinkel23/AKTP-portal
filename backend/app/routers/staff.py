@@ -1,7 +1,7 @@
 from datetime import date, datetime, timezone, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -598,7 +598,13 @@ def staff_send_student_marks_notification(
 
 @router.get("/question-papers")
 def staff_list_question_papers(db: Session = Depends(get_db)):
-    papers = db.query(QuestionPaper).order_by(QuestionPaper.created_at.desc()).all()
+    # Strictly only Admin-approved papers sent through the secure dispatch channel
+    papers = (
+        db.query(QuestionPaper)
+        .filter(QuestionPaper.admin_approved == True)
+        .order_by(QuestionPaper.approved_at.desc(), QuestionPaper.created_at.desc())
+        .all()
+    )
     teacher_map = {t.id: t.teacher_name for t in db.query(Teacher).all()}
     return [
         {
@@ -608,6 +614,7 @@ def staff_list_question_papers(db: Session = Depends(get_db)):
             "class_name": f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
             "subject_id": qp.subject_id,
             "subject_name": qp.subject.name if qp.subject else "",
+            "subject_code": qp.subject.code if qp.subject else f"AKQP-{qp.id}",
             "examination_id": qp.examination_id,
             "exam_name": qp.examination.name if qp.examination else qp.title,
             "teacher_name": teacher_map.get(qp.teacher_id, "Faculty"),
@@ -617,23 +624,82 @@ def staff_list_question_papers(db: Session = Depends(get_db)):
             "question_count": len(qp.questions),
             "submitted_at": qp.created_at.isoformat(),
             "submitted_at_label": _fmt_ist(qp.created_at),
+            "admin_approved": True,
+            "approved_at_label": _fmt_ist(qp.approved_at) if qp.approved_at else None,
+            "pin_required": True,
+            "staff_downloaded_at_label": _fmt_ist(qp.staff_downloaded_at) if qp.staff_downloaded_at else None,
+            "staff_downloaded_by": qp.staff_downloaded_by,
+            "staff_download_count": int(qp.staff_download_count or 0),
         }
         for qp in papers
     ]
 
 
-@router.get("/question-papers/{paper_id}/pdf")
-def staff_download_confidential_question_paper_pdf(
+def _verify_staff_qp_access(qp: Optional[QuestionPaper], pin: Optional[str]) -> QuestionPaper:
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    if not getattr(qp, "admin_approved", False):
+        raise HTTPException(status_code=403, detail="This question paper has not yet been approved and dispatched by the Administrator.")
+    expected_pin = (qp.staff_download_pin or "").strip()
+    supplied_pin = (pin or "").strip()
+    if not expected_pin or supplied_pin != expected_pin:
+        raise HTTPException(status_code=403, detail="Invalid or missing Secure PIN. Enter the PIN issued by Administrator.")
+    return qp
+
+
+@router.post("/question-papers/{paper_id}/preview")
+def staff_preview_question_paper(
     paper_id: int,
-    request: Request,
+    payload: dict = Body(...),
     current_user: User = Depends(require_roles(["staff"])),
     db: Session = Depends(get_db),
 ):
-    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
-    if not qp:
-        raise HTTPException(status_code=404, detail="Question paper not found.")
+    qp = _verify_staff_qp_access(
+        db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first(),
+        payload.get("pin"),
+    )
+    return {
+        "id": qp.id,
+        "title": qp.title,
+        "class_name": f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
+        "subject_name": qp.subject.name if qp.subject else "",
+        "subject_code": qp.subject.code if qp.subject else f"AKQP-{qp.id}",
+        "exam_name": qp.examination.name if qp.examination else qp.title,
+        "duration_minutes": qp.duration_minutes,
+        "total_marks": float(qp.total_marks),
+        "instructions": qp.instructions or "",
+        "evaluation_scheme": qp.evaluation_scheme or "",
+        "submitted_at_label": _fmt_ist(qp.created_at),
+        "approved_at_label": _fmt_ist(qp.approved_at) if qp.approved_at else None,
+        "questions": [
+            {
+                "id": q.id,
+                "question_type": q.question_type,
+                "question_text": q.question_text,
+                "marks": float(q.marks),
+                "match_pairs": q.match_pairs or [],
+                "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
+            }
+            for q in qp.questions
+        ],
+    }
+
+
+@router.get("/question-papers/{paper_id}/pdf")
+def staff_download_confidential_question_paper_pdf(
+    paper_id: int,
+    pin: str = Query(...),
+    request: Request = None,
+    current_user: User = Depends(require_roles(["staff"])),
+    db: Session = Depends(get_db),
+):
+    qp = _verify_staff_qp_access(
+        db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first(),
+        pin,
+    )
     settings = get_or_create_settings(db)
-    downloaded_at_str = _fmt_ist(datetime.utcnow())
+    now_utc = datetime.utcnow()
+    downloaded_at_str = _fmt_ist(now_utc)
     exam_name = qp.examination.name if qp.examination else qp.title
     pdf_bytes = generate_question_paper_pdf(
         tuition_name=settings.tuition_name,
@@ -654,6 +720,7 @@ def staff_download_confidential_question_paper_pdf(
         exam_name=exam_name,
         confidential_mode=True,
         downloaded_at_str=downloaded_at_str,
+        subject_code=qp.subject.code if qp.subject else None,
         questions=[
             {
                 "question_type": q.question_type,
@@ -665,7 +732,10 @@ def staff_download_confidential_question_paper_pdf(
             for q in qp.questions
         ],
     )
-    log_audit(db, current_user.id, "STAFF_DOWNLOAD_CONFIDENTIAL_QP", "question_paper", str(qp.id), {"downloaded_at": downloaded_at_str}, request)
+    qp.staff_downloaded_at = now_utc
+    qp.staff_downloaded_by = current_user.full_name
+    qp.staff_download_count = int(qp.staff_download_count or 0) + 1
+    log_audit(db, current_user.id, "STAFF_DOWNLOAD_CONFIDENTIAL_QP", "question_paper", str(qp.id), {"downloaded_at": downloaded_at_str, "pin_verified": True}, request)
     db.commit()
     return Response(
         content=pdf_bytes,

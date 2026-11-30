@@ -342,6 +342,13 @@ class QuestionPaper(Base):
     is_published = Column(Boolean, default=False, nullable=False)
     auto_evaluate_mcq = Column(Boolean, default=True, nullable=False)
     allow_result_view = Column(Boolean, default=True, nullable=False)
+    admin_approved = Column(Boolean, default=False, nullable=False)
+    approved_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_at = Column(DateTime, nullable=True)
+    staff_download_pin = Column(String(16), nullable=True)
+    staff_downloaded_at = Column(DateTime, nullable=True)
+    staff_downloaded_by = Column(String(120), nullable=True)
+    staff_download_count = Column(Integer, default=0, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     school_class = relationship("SchoolClass")
@@ -571,7 +578,9 @@ class Announcement(Base):
     id = Column(Integer, primary_key=True, index=True)
     title = Column(String(180), nullable=False)
     category = Column(String(48), nullable=False, index=True)
-    # EXAM_DATE, TEST_SCHEDULE, HOLIDAY, PARENT_MEETING, ADMISSION, ACADEMIC_EVENT, NOTICE, NEWS
+    # EXAM_DATE, TEST_SCHEDULE, HOLIDAY, PARENT_MEETING, ADMISSION, ACADEMIC_EVENT, NOTICE, NEWS, RESULT
+    reference_number = Column(String(64), nullable=True, index=True)
+    is_official_circular = Column(Boolean, default=True, nullable=False)
     content = Column(Text, nullable=False)
     image_path = Column(Text, nullable=True)
     event_date = Column(Date, nullable=True, index=True)
@@ -658,3 +667,32 @@ class RevaluationRequest(Base):
     subject = relationship("Subject")
     mark = relationship("Mark")
     reviewed_by = relationship("User")
+
+
+class StudentCertificate(Base):
+    __tablename__ = "student_certificates"
+
+    id = Column(Integer, primary_key=True, index=True)
+    certificate_code = Column(String(48), unique=True, nullable=False, index=True)
+    certificate_type = Column(String(48), nullable=False, index=True)
+    # COURSE_COMPLETION | HIGHEST_SCORING | GOOD_ATTENDANCE | ACADEMIC_MERIT | CUSTOM
+    title = Column(String(180), nullable=False)
+    student_id = Column(Integer, ForeignKey("students.id", ondelete="SET NULL"), nullable=True, index=True)
+    student_name = Column(String(120), nullable=False)
+    student_code = Column(String(32), nullable=True, index=True)
+    student_phone = Column(String(24), nullable=True)
+    class_name = Column(String(80), nullable=True)
+    achievement_details = Column(Text, nullable=True)
+    score_or_attendance = Column(String(80), nullable=True)
+    award_date = Column(Date, nullable=True)
+    status = Column(String(24), default="PENDING", nullable=False, index=True)
+    # PENDING | PUBLISHED | REJECTED
+    reviewer_remarks = Column(Text, nullable=True)
+    created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reviewed_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    published_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    student = relationship("Student")
+    created_by = relationship("User", foreign_keys=[created_by_user_id])
+    reviewed_by = relationship("User", foreign_keys=[reviewed_by_user_id])

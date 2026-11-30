@@ -23,6 +23,7 @@ export default function StudentPortal() {
   const [results, setResults] = useState([]);
   const [tests, setTests] = useState([]);
   const [revals, setRevals] = useState([]);
+  const [certificates, setCertificates] = useState([]);
   const [revalForm, setRevalForm] = useState({
     examination_id: "",
     subject_id: "",
@@ -42,13 +43,14 @@ export default function StudentPortal() {
 
   const loadAll = async () => {
     try {
-      const [d, a, e, r, t, rv] = await Promise.all([
+      const [d, a, e, r, t, rv, cr] = await Promise.all([
         api.get("/api/student/dashboard"),
         api.get("/api/student/attendance"),
         api.get("/api/student/examinations"),
         api.get("/api/student/results"),
         api.get("/api/student/tests"),
         api.get("/api/student/revaluations").catch(() => ({ data: [] })),
+        api.get("/api/student/certificates").catch(() => ({ data: [] })),
       ]);
       setDash(d.data);
       setAttendance(a.data);
@@ -57,6 +59,7 @@ export default function StudentPortal() {
       setResults(resList);
       setTests(t.data);
       setRevals(rv.data || []);
+      setCertificates(cr.data || []);
       if (resList.length && !revalForm.examination_id) {
         setRevalForm((prev) => ({
           ...prev,
@@ -115,6 +118,7 @@ export default function StudentPortal() {
     { id: "exams", label: "Exam Timetable", icon: Calendar },
     { id: "tests", label: "Practice Tests", icon: Laptop },
     { id: "results", label: "Published Results", icon: Award },
+    { id: "certificates", label: "My Certificates", icon: Award, badge: certificates.length },
     { id: "revaluations", label: "Re-Entry / Revaluation", icon: RefreshCw, badge: revals.length },
     { id: "attendance", label: "Attendance & Absent Dates", icon: ClipboardCheck },
   ];
@@ -440,6 +444,56 @@ export default function StudentPortal() {
                   >
                     <RefreshCw className="w-3.5 h-3.5" /> Re-Entry / Revaluation
                   </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* STUDENT CERTIFICATES */}
+      {tab === "certificates" && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl p-5 shadow-sm border">
+            <h3 className="font-bold text-navy-900 text-lg">Published Official Certificates</h3>
+            <p className="text-xs text-slate-600">
+              Official Course Completion, Highest Scoring, and Good Attendance certificates approved by Administrator with AK Seal &amp; QR verification.
+            </p>
+          </div>
+          {certificates.length === 0 ? (
+            <div className="bg-white rounded-2xl p-8 text-center text-slate-500 border">
+              No published certificates yet. Certificates appear here once approved and published by the Administrator.
+            </div>
+          ) : (
+            certificates.map((c) => (
+              <div key={c.id} className="bg-white rounded-2xl p-5 shadow-sm border flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-mono font-bold px-2 py-0.5 rounded bg-navy-900 text-gold-400">{c.certificate_code}</span>
+                    <span className="text-xs font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800">{c.certificate_type.replace(/_/g, " ")}</span>
+                  </div>
+                  <h4 className="font-bold text-navy-900 text-lg mt-1">{c.title}</h4>
+                  <p className="text-xs text-slate-600">
+                    {c.class_name || ""} {c.score_or_attendance ? `• ${c.score_or_attendance}` : ""} {c.award_date ? `• Awarded on ${c.award_date}` : ""}
+                  </p>
+                  {c.achievement_details && <p className="text-xs text-slate-500 mt-1">{c.achievement_details}</p>}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => downloadAuthorizedFile(`/api/student/certificates/${c.id}/pdf`, `AK_Certificate_${c.certificate_code}.pdf`)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold"
+                  >
+                    <Download className="w-4 h-4 text-gold-400" /> Download Certificate PDF
+                  </button>
+                  <a
+                    href={`/verify?cert=${encodeURIComponent(c.certificate_code)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-4 py-2 rounded-xl border border-emerald-600 text-emerald-700 text-xs font-bold"
+                  >
+                    QR Verify Page
+                  </a>
                 </div>
               </div>
             ))

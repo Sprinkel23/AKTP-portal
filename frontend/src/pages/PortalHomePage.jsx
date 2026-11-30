@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import api from "../api/client";
+import api, { resolveAssetUrl } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 
 const TABS = [
@@ -56,6 +56,7 @@ export default function PortalHomePage() {
 
   const [adminUser, setAdminUser] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
+  const [officialCirculars, setOfficialCirculars] = useState([]);
 
   const [error, setError] = useState("");
   const [infoMsg, setInfoMsg] = useState("");
@@ -82,6 +83,10 @@ export default function PortalHomePage() {
           setSignupForm((prev) => (prev.class_id ? prev : { ...prev, class_id: String(list[0].id) }));
         }
       })
+      .catch(() => {});
+    api
+      .get("/api/public/results/announcements")
+      .then((res) => setOfficialCirculars(res.data?.announcements || []))
       .catch(() => {});
   }, []);
 
@@ -235,6 +240,47 @@ export default function PortalHomePage() {
               </Link>
             </div>
           </div>
+
+          {officialCirculars.length > 0 && (
+            <div className="mb-5 bg-white rounded-xl border border-slate-200 shadow-sm p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 border-b pb-2">
+                <div className="text-xs font-extrabold uppercase tracking-wider text-[#7C1D24]">
+                  Official Notifications &amp; Examination Circulars (PDF)
+                </div>
+                <span className="text-[11px] font-semibold text-slate-500">{officialCirculars.length} Published Circular(s)</span>
+              </div>
+              <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                {officialCirculars.map((a) => (
+                  <div key={a.id} className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="px-2 py-0.5 rounded bg-[#0A2463] text-white text-[10px] font-bold">
+                          {(a.category || "NOTICE").replace(/_/g, " ")}
+                        </span>
+                        {a.reference_number && (
+                          <span className="font-mono text-[10px] font-bold text-[#7C1D24] bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
+                            Ref: {a.reference_number}
+                          </span>
+                        )}
+                        <span className="font-bold text-[#0A2463]">{a.title}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 mt-1 line-clamp-2">{a.content}</p>
+                    </div>
+                    {a.pdf_url && (
+                      <a
+                        href={resolveAssetUrl(a.pdf_url)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3 py-1.5 rounded-lg bg-[#7C1D24] hover:bg-[#5c141a] text-white font-bold shrink-0"
+                      >
+                        Download Official PDF
+                      </a>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Portal Switcher Tabs */}
           <div className="flex flex-wrap gap-2 mb-4">

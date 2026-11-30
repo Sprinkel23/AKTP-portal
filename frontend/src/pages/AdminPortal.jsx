@@ -37,9 +37,13 @@ import {
   Landmark,
   ShieldCheck,
   Clock,
+  Award,
+  Send,
+  ExternalLink,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
 import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
+import QuestionPaperPreviewModal from "../components/QuestionPaperPreviewModal";
 import api, { downloadAuthorizedFile, resolveAssetUrl } from "../api/client";
 
 const REPORT_LIST = [
@@ -145,13 +149,31 @@ export default function AdminPortal() {
     remarks: "",
   });
   const [lastSalaryResult, setLastSalaryResult] = useState(null);
-  const [annForm, setAnnForm] = useState({ title: "", category: "NOTICE", content: "", event_date: "", target_audience: "PUBLIC", is_featured: false, image_path: "" });
+  const [annForm, setAnnForm] = useState({
+    title: "",
+    category: "NOTICE",
+    reference_number: "",
+    is_official_circular: true,
+    send_pdf_notifications: false,
+    class_id: "",
+    content: "",
+    event_date: "",
+    target_audience: "PUBLIC",
+    is_featured: false,
+    image_path: "",
+  });
   const [notifForm, setNotifForm] = useState({ notification_type: "ANNOUNCEMENT", channel: "SMS", class_id: "", message: "" });
   const [reportFilters, setReportFilters] = useState({ class_id: "", student_id: "", examination_id: "", subject_id: "", start_date: "", end_date: "" });
   const [staffAccounts, setStaffAccounts] = useState([]);
   const [staffForm, setStaffForm] = useState({ full_name: "", username: "", phone: "", email: "", password: "" });
   const [adminPapers, setAdminPapers] = useState([]);
+  const [previewQp, setPreviewQp] = useState(null);
+  const [qpDispatches, setQpDispatches] = useState([]);
   const [revals, setRevals] = useState([]);
+  const [certificates, setCertificates] = useState([]);
+  const [certRemarksMap, setCertRemarksMap] = useState({});
+  const [certDispatches, setCertDispatches] = useState([]);
+  const [circDispatches, setCircDispatches] = useState([]);
 
   const notify = (text, type = "success") => {
     setToast({ type, text });
@@ -160,7 +182,7 @@ export default function AdminPortal() {
 
   const loadAll = async () => {
     try {
-      const [dRes, sRes, tRes, cRes, subRes, exRes, apRes, anRes, nRes, setRes, fRes, salRes, stfRes, qpRes, rvRes] = await Promise.all([
+      const [dRes, sRes, tRes, cRes, subRes, exRes, apRes, anRes, nRes, setRes, fRes, salRes, stfRes, qpRes, rvRes, certRes] = await Promise.all([
         api.get("/api/admin/dashboard"),
         api.get("/api/admin/students"),
         api.get("/api/admin/teachers"),
@@ -176,6 +198,7 @@ export default function AdminPortal() {
         api.get("/api/admin/staff").catch(() => ({ data: [] })),
         api.get("/api/admin/question-papers").catch(() => ({ data: [] })),
         api.get("/api/admin/revaluations").catch(() => ({ data: [] })),
+        api.get("/api/admin/certificates").catch(() => ({ data: [] })),
       ]);
       setDash(dRes.data);
       setStudents(sRes.data);
@@ -192,6 +215,7 @@ export default function AdminPortal() {
       setStaffAccounts(stfRes.data || []);
       setAdminPapers(qpRes.data || []);
       setRevals(rvRes.data || []);
+      setCertificates(certRes.data || []);
     } catch (e) {
       notify(e.response?.data?.detail || "Error loading admin data", "error");
     }
@@ -213,6 +237,7 @@ export default function AdminPortal() {
   const pendingCount = approvals.filter((a) => a.status === "PENDING").length;
   const pendingFeeCount = (feeData.pending_collections || []).length;
   const pendingSalaryCount = (salaryData.payouts || []).filter((p) => p.status === "PENDING").length;
+  const pendingCertCount = certificates.filter((c) => c.status === "PENDING").length;
 
   const navItems = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -221,11 +246,12 @@ export default function AdminPortal() {
     { id: "classes", label: "Classes & Subjects", icon: BookOpen },
     { id: "examinations", label: "Examinations", icon: Calendar },
     { id: "approvals", label: "Result Approvals", icon: CheckSquare, badge: pendingCount },
+    { id: "certificates", label: "Certificates", icon: Award, badge: pendingCertCount },
     { id: "fees", label: "Fee Approvals & Receipts", icon: IndianRupee, badge: pendingFeeCount },
     { id: "salaries", label: "Faculty Salaries", icon: Landmark, badge: pendingSalaryCount },
     { id: "papers", label: "Confidential QP PDFs", icon: ShieldCheck, badge: adminPapers.length },
     { id: "notifications", label: "WhatsApp & SMS Alerts", icon: Bell },
-    { id: "announcements", label: "News & Notices", icon: Megaphone },
+    { id: "announcements", label: "Official Circulars & News", icon: Megaphone },
     { id: "reports", label: "PDF & Excel Reports", icon: FileSpreadsheet },
     { id: "settings", label: "Settings & Audit", icon: Settings },
     { id: "guide", label: "How to Use Guide", icon: HelpCircle },
@@ -264,14 +290,14 @@ export default function AdminPortal() {
     }
   };
 
-  const handleDeactivateStudent = async (st) => {
-    if (!window.confirm(`Deactivate student ${st.student_name} (${st.student_code})?`)) return;
+  const handleDeleteStudent = async (st) => {
+    if (!window.confirm(`Permanently delete student ${st.student_name} (${st.student_code}) from the database?`)) return;
     try {
-      await api.delete(`/api/admin/students/${st.id}`);
-      notify(`Student ${st.student_code} deactivated.`);
+      const res = await api.delete(`/api/admin/students/${st.id}?hard_delete=true`);
+      notify(res.data?.message || `Student ${st.student_code} deleted.`);
       loadAll();
     } catch (err) {
-      notify(err.response?.data?.detail || "Action failed.", "error");
+      notify(err.response?.data?.detail || "Delete failed.", "error");
     }
   };
 
@@ -662,15 +688,13 @@ export default function AdminPortal() {
                       >
                         <KeyRound className="w-4 h-4" />
                       </button>
-                      {st.is_active && (
-                        <button
-                          onClick={() => handleDeactivateStudent(st)}
-                          className="p-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100"
-                          title="Deactivate Student"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
+                      <button
+                        onClick={() => handleDeleteStudent(st)}
+                        className="p-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100"
+                        title="Permanently Delete Student"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -859,8 +883,8 @@ export default function AdminPortal() {
               <input placeholder="Remarks" value={tAttForm.remarks} onChange={(e) => setTAttForm({ ...tAttForm, remarks: e.target.value })} className="rounded-lg border px-3 py-2 text-sm" />
               <button type="submit" className="px-4 py-2 rounded-lg bg-navy-900 text-white text-sm font-semibold">Mark</button>
             </form>
-            <div className="grid sm:grid-cols-3 gap-2 text-xs">
-              {teacherAtt.slice(0, 9).map((r) => (
+            <div className="grid sm:grid-cols-3 gap-2 text-xs max-h-72 overflow-y-auto pr-1">
+              {teacherAtt.map((r) => (
                 <div key={r.id} className="p-2.5 rounded-lg bg-slate-50 border flex justify-between">
                   <span>{r.teacher_name} ({r.attendance_date})</span>
                   <span className="font-bold text-navy-900">{r.status}</span>
@@ -971,19 +995,39 @@ export default function AdminPortal() {
           <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 text-xs text-amber-950 flex items-start gap-3">
             <ShieldCheck className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
             <div>
-              <div className="font-bold text-sm">Administrator Confidential Question Paper Archive</div>
+              <div className="font-bold text-sm">Administrator Question Paper Review, Approval &amp; Secure Staff PIN Dispatch</div>
               <p className="mt-0.5">
-                Downloading a Question Paper from Admin Portal stamps <strong>3 separate non-overlapping diagonal watermark lanes</strong> (<strong>CONFIDENTIAL</strong>, <strong>Exam Name</strong>, and <strong>Downloaded Date &amp; Time</strong>), displays faculty <strong>Submitted Timestamp</strong>, and places a <strong>Verification QR Code on every page</strong>.
+                Preview submitted papers in standard VTU-style selectable format or light-watermarked PDF. Only when Admin clicks <strong>Approve &amp; Send Secure PIN to Staff</strong> does the paper unlock in Staff Portal with an auto-generated 6-digit PIN and download timestamp tracking.
               </p>
             </div>
           </div>
+
+          {qpDispatches.length > 0 && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2 text-xs">
+              <div className="font-bold text-emerald-900">Secure Question Paper PIN Ready to Send to Authorized Staff</div>
+              <div className="flex flex-wrap gap-2">
+                {qpDispatches.map((d, idx) => (
+                  <div key={idx} className="bg-white p-2 rounded border flex items-center gap-2">
+                    <span><strong>{d.staff_name}</strong> ({d.phone})</span>
+                    {d.whatsapp_url && <a href={d.whatsapp_url} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold">Send PIN WhatsApp</a>}
+                    {d.sms_url && <a href={d.sms_url} className="px-2.5 py-1 rounded bg-navy-900 text-white font-bold">Send PIN SMS</a>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="grid sm:grid-cols-2 gap-4">
             {adminPapers.map((p) => (
               <div key={p.id} className="bg-white rounded-2xl p-5 shadow-sm border flex flex-col justify-between gap-3">
                 <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-navy-900">AKQP-{p.id}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-navy-900">AKQP-{p.id}</span>
+                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${p.admin_approved ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+                        {p.admin_approved ? "Approved & Sent" : "Pending Review"}
+                      </span>
+                    </div>
                     <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
                       <Clock className="w-3.5 h-3.5" /> Submitted: {p.submitted_at_label}
                     </span>
@@ -991,23 +1035,74 @@ export default function AdminPortal() {
                   <h4 className="font-bold text-navy-900 text-base mt-2">{p.title}</h4>
                   <div className="text-xs text-slate-600 mt-1 space-y-0.5">
                     <div>Exam: <strong>{p.exam_name}</strong></div>
-                    <div>{p.class_name} • {p.subject_name} • {p.question_count} Questions • {p.total_marks} Marks ({p.duration_minutes} mins)</div>
+                    <div>{p.class_name} • {p.subject_name} ({p.subject_code}) • {p.question_count} Qs • {p.total_marks} Marks ({p.duration_minutes} mins)</div>
                     <div>Submitted by: <strong>{p.teacher_name}</strong></div>
+                    {p.admin_approved && p.staff_download_pin && (
+                      <div className="mt-1.5 p-2 rounded-lg bg-indigo-50 border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-indigo-950">
+                        <span>Secure Staff PIN: <strong className="font-mono text-sm tracking-widest text-indigo-800">{p.staff_download_pin}</strong></span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(p.staff_download_pin);
+                            notify(`Staff PIN ${p.staff_download_pin} copied.`);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-indigo-700 text-white text-[10px] font-bold"
+                        >
+                          <Copy className="w-3 h-3" /> Copy PIN
+                        </button>
+                      </div>
+                    )}
+                    {p.staff_downloaded_at_label && (
+                      <div className="text-[11px] text-emerald-700 font-semibold mt-1">
+                        Staff Downloaded: {p.staff_downloaded_at_label} by {p.staff_downloaded_by} ({p.staff_download_count}x)
+                      </div>
+                    )}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => downloadAuthorizedFile(`/api/admin/question-papers/${p.id}/pdf`, `AK_ADMIN_CONFIDENTIAL_QP_${p.id}.pdf`)}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white text-xs font-bold"
-                >
-                  <Download className="w-4 h-4" /> Download Confidential PDF (3-Lane Watermark + QR)
-                </button>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewQp(p)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-navy-900 hover:bg-royal-700 text-white text-xs font-bold"
+                  >
+                    <Eye className="w-4 h-4" /> Preview Standard Text
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadAuthorizedFile(`/api/admin/question-papers/${p.id}/pdf`, `AK_ADMIN_CONFIDENTIAL_QP_${p.id}.pdf`)}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white text-xs font-bold"
+                  >
+                    <Download className="w-4 h-4" /> Preview / Save PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await api.post(`/api/admin/question-papers/${p.id}/approve`, {
+                        regenerate_pin: Boolean(p.admin_approved),
+                        send_notifications: true,
+                      });
+                      notify(res.data.message);
+                      setQpDispatches(res.data.dispatches || []);
+                      loadAll();
+                    }}
+                    className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                  >
+                    <Check className="w-4 h-4" /> {p.admin_approved ? "Regenerate PIN & Resend to Authorized Staff" : "Approve Paper & Auto-Create Secure Staff PIN"}
+                  </button>
+                </div>
               </div>
             ))}
             {adminPapers.length === 0 && (
               <div className="sm:col-span-2 bg-white rounded-2xl p-8 text-center text-slate-500 border">No question papers submitted by teachers yet.</div>
             )}
           </div>
+
+          <QuestionPaperPreviewModal
+            paper={previewQp}
+            onClose={() => setPreviewQp(null)}
+            onCopied={(msg) => notify(msg)}
+            onDownloadPdf={() => downloadAuthorizedFile(`/api/admin/question-papers/${previewQp.id}/pdf`, `AK_ADMIN_CONFIDENTIAL_QP_${previewQp.id}.pdf`)}
+          />
         </div>
       )}
 
@@ -1955,35 +2050,228 @@ export default function AdminPortal() {
         </div>
       )}
 
-      {/* ANNOUNCEMENTS */}
+      {/* CERTIFICATES REVIEW & PUBLISH */}
+      {tab === "certificates" && (
+        <div className="space-y-6">
+          <div className="bg-white rounded-2xl p-5 shadow-sm border space-y-4">
+            <div>
+              <h3 className="font-bold text-navy-900 text-lg">Student Certificates — Review, Preview PDF, Approve &amp; Publish</h3>
+              <p className="text-xs text-slate-600">
+                Review Course Completion, Highest Scoring, and Good Attendance certificates created by teachers. Preview PDFs with AK Official Seal, then Approve &amp; Publish to make them live in Student Portal &amp; send WhatsApp/SMS verification links.
+              </p>
+            </div>
+            {certificates.length === 0 ? (
+              <p className="text-sm text-slate-500">No student certificates submitted by teachers yet.</p>
+            ) : (
+              <div className="space-y-3 text-xs">
+                {certificates.map((c) => (
+                  <div key={c.id} className="p-4 rounded-xl bg-slate-50 border space-y-2.5">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-bold text-navy-900">{c.certificate_code}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded font-bold uppercase ${
+                              c.status === "PUBLISHED"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : c.status === "REJECTED"
+                                ? "bg-red-100 text-red-700"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {c.status}
+                          </span>
+                          <span className="px-2 py-0.5 rounded bg-blue-50 text-royal-700 font-semibold">
+                            {c.certificate_type.replace(/_/g, " ")}
+                          </span>
+                        </div>
+                        <div className="text-sm font-bold text-navy-900 mt-1">
+                          {c.student_name} {c.student_code ? `(${c.student_code})` : ""} — {c.title}
+                        </div>
+                        <div className="text-slate-600 mt-0.5">
+                          {c.class_name || "All Batches"} {c.score_or_attendance ? `• ${c.score_or_attendance}` : ""} {c.student_phone ? `• Phone: ${c.student_phone}` : ""} • Created by: {c.created_by_name}
+                        </div>
+                        {c.achievement_details && <p className="text-slate-700 mt-1">{c.achievement_details}</p>}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => downloadAuthorizedFile(`/api/admin/certificates/${c.id}/pdf`, `AK_Certificate_${c.certificate_code}.pdf`)}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 text-white font-bold"
+                        >
+                          <Download className="w-3.5 h-3.5" /> View / Download PDF
+                        </button>
+                        {c.status === "PUBLISHED" && (
+                          <a
+                            href={`/verify?cert=${encodeURIComponent(c.certificate_code)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" /> Verify Page
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.delete(`/api/admin/certificates/${c.id}`);
+                            notify("Certificate deleted.");
+                            loadAll();
+                          }}
+                          className="p-1.5 rounded-lg bg-red-50 text-red-600 hover:bg-red-100"
+                          title="Delete Certificate"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {c.status === "PENDING" && (
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t">
+                        <input
+                          placeholder="Optional remarks for Student / Teacher"
+                          value={certRemarksMap[c.id] || ""}
+                          onChange={(e) => setCertRemarksMap({ ...certRemarksMap, [c.id]: e.target.value })}
+                          className="rounded-lg border px-3 py-1.5 text-xs min-w-[220px] bg-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await api.post(`/api/admin/certificates/${c.id}/review`, {
+                              action: "APPROVE",
+                              reviewer_remarks: certRemarksMap[c.id] || null,
+                              send_notifications: true,
+                            });
+                            notify(res.data.message);
+                            setCertDispatches(res.data.dispatches || []);
+                            loadAll();
+                          }}
+                          className="inline-flex items-center gap-1 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                        >
+                          <Check className="w-3.5 h-3.5" /> Approve &amp; Publish Certificate
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await api.post(`/api/admin/certificates/${c.id}/review`, {
+                              action: "REJECT",
+                              reviewer_remarks: certRemarksMap[c.id] || "Needs revision",
+                              send_notifications: false,
+                            });
+                            notify(res.data.message);
+                            loadAll();
+                          }}
+                          className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold"
+                        >
+                          <X className="w-3.5 h-3.5" /> Reject
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {certDispatches.length > 0 && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2 text-xs">
+                <div className="font-bold text-emerald-900">Certificate Notification Links Ready</div>
+                {certDispatches.map((d, i) => (
+                  <div key={i} className="flex flex-wrap items-center justify-between gap-2 bg-white p-2 rounded border">
+                    <span>Phone: <strong>{d.phone}</strong></span>
+                    <div className="flex gap-2">
+                      <a href={d.whatsapp_url} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold">Send WhatsApp</a>
+                      <a href={d.sms_url} className="px-2.5 py-1 rounded bg-navy-900 text-white font-bold">Send SMS</a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ANNOUNCEMENTS & OFFICIAL CIRCULARS (PDF) */}
       {tab === "announcements" && (
         <div className="space-y-6">
           <form
             onSubmit={async (e) => {
               e.preventDefault();
-              await api.post("/api/admin/announcements", { ...annForm, event_date: annForm.event_date || null, image_path: annForm.image_path || null });
-              notify("Announcement published to portal & homepage.");
-              setAnnForm({ title: "", category: "NOTICE", content: "", event_date: "", target_audience: "PUBLIC", is_featured: false, image_path: "" });
+              const res = await api.post("/api/admin/announcements", {
+                ...annForm,
+                class_id: annForm.class_id ? Number(annForm.class_id) : null,
+                reference_number: annForm.reference_number.trim() || null,
+                event_date: annForm.event_date || null,
+                image_path: annForm.image_path || null,
+              });
+              notify(`Official circular published (${res.data.reference_number})!`);
+              setCircDispatches(res.data.dispatches || []);
+              setAnnForm({
+                title: "",
+                category: "NOTICE",
+                reference_number: "",
+                is_official_circular: true,
+                send_pdf_notifications: false,
+                class_id: "",
+                content: "",
+                event_date: "",
+                target_audience: "PUBLIC",
+                is_featured: false,
+                image_path: "",
+              });
               loadAll();
             }}
             className="bg-white rounded-2xl p-5 shadow-sm border space-y-3"
           >
-            <h3 className="font-bold text-navy-900">Publish News, Events & Announcements</h3>
+            <div>
+              <h3 className="font-bold text-navy-900 text-lg">Publish Official Notification / Exam Circular (PDF Format) &amp; News</h3>
+              <p className="text-xs text-slate-600">
+                Creates an official signed PDF circular (like board/exam notifications for Result Declaration, Exam Timetable, or Holidays) displayed directly on the Front Portal with one-click PDF Download and WhatsApp/SMS dispatch.
+              </p>
+            </div>
             <div className="grid sm:grid-cols-4 gap-3">
-              <input required placeholder="Title" value={annForm.title} onChange={(e) => setAnnForm({ ...annForm, title: e.target.value })} className="sm:col-span-2 rounded-lg border px-3 py-2 text-sm" />
+              <input required placeholder="Circular / Notice Subject Title" value={annForm.title} onChange={(e) => setAnnForm({ ...annForm, title: e.target.value })} className="sm:col-span-2 rounded-lg border px-3 py-2 text-sm" />
               <select value={annForm.category} onChange={(e) => setAnnForm({ ...annForm, category: e.target.value })} className="rounded-lg border px-3 py-2 text-sm">
-                <option value="EXAM_DATE">Upcoming Exam Date</option>
-                <option value="TEST_SCHEDULE">Test Schedule</option>
-                <option value="HOLIDAY">Holiday</option>
-                <option value="PARENT_MEETING">Parent Meeting</option>
-                <option value="ADMISSION">Admission</option>
+                <option value="RESULT">Result Declaration Notification</option>
+                <option value="EXAM_DATE">Official Exam Notification</option>
+                <option value="TEST_SCHEDULE">Test Schedule Circular</option>
+                <option value="NOTICE">Official General Circular</option>
+                <option value="HOLIDAY">Holiday Notification</option>
+                <option value="PARENT_MEETING">Parent Meeting Circular</option>
+                <option value="ADMISSION">Admission Notification</option>
                 <option value="ACADEMIC_EVENT">Academic Event</option>
                 <option value="NEWS">Latest News</option>
-                <option value="NOTICE">Important Notice</option>
               </select>
               <input type="date" value={annForm.event_date} onChange={(e) => setAnnForm({ ...annForm, event_date: e.target.value })} className="rounded-lg border px-3 py-2 text-sm" />
             </div>
-            <textarea required rows={3} placeholder="Announcement details..." value={annForm.content} onChange={(e) => setAnnForm({ ...annForm, content: e.target.value })} className="w-full rounded-lg border px-3 py-2 text-sm" />
+            <div className="grid sm:grid-cols-3 gap-3 text-sm">
+              <input
+                placeholder="Official Ref No. (auto-generated if blank)"
+                value={annForm.reference_number}
+                onChange={(e) => setAnnForm({ ...annForm, reference_number: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              />
+              <select value={annForm.target_audience} onChange={(e) => setAnnForm({ ...annForm, target_audience: e.target.value })} className="rounded-lg border px-3 py-2">
+                <option value="PUBLIC">Front Page &amp; All Visitors (PUBLIC)</option>
+                <option value="ALL">All Students, Parents &amp; Staff</option>
+                <option value="STUDENTS">Students Only</option>
+                <option value="PARENTS">Parents Only</option>
+              </select>
+              <select value={annForm.class_id} onChange={(e) => setAnnForm({ ...annForm, class_id: e.target.value })} className="rounded-lg border px-3 py-2">
+                <option value="">Target All Classes for WA/SMS PDF</option>
+                {classes.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.section})</option>)}
+              </select>
+            </div>
+            <textarea required rows={4} placeholder="Write complete official notification details (results declared, timetable instructions, dates, verification notes)..." value={annForm.content} onChange={(e) => setAnnForm({ ...annForm, content: e.target.value })} className="w-full rounded-lg border px-3 py-2 text-sm" />
+            <div className="flex flex-wrap gap-4 text-xs font-semibold text-navy-900">
+              <label className="inline-flex items-center gap-2">
+                <input type="checkbox" checked={annForm.is_official_circular} onChange={(e) => setAnnForm({ ...annForm, is_official_circular: e.target.checked })} />
+                Generate Official Signed Circular PDF (with Ref No., AK Seal &amp; Director Signature)
+              </label>
+              <label className="inline-flex items-center gap-2">
+                <input type="checkbox" checked={annForm.send_pdf_notifications} onChange={(e) => setAnnForm({ ...annForm, send_pdf_notifications: e.target.checked })} />
+                Send Official PDF Link to Student/Parent WhatsApp &amp; Group immediately
+              </label>
+            </div>
             <div className="grid sm:grid-cols-2 gap-3 p-3 rounded-xl bg-slate-50 border text-xs items-center">
               <div>
                 <label className="block font-bold text-navy-900 mb-1">Upload News / Event / Student Photo (Optional, max 2 MB)</label>
@@ -2038,33 +2326,86 @@ export default function AdminPortal() {
             <button type="submit" className="px-5 py-2 rounded-xl bg-navy-900 text-white text-sm font-semibold">Publish Announcement</button>
           </form>
 
+          {circDispatches.length > 0 && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2 text-xs">
+              <div className="font-bold text-emerald-900">Official Circular PDF Dispatch Links ({circDispatches.length} Contacts)</div>
+              <div className="max-h-48 overflow-y-auto space-y-1.5">
+                {circDispatches.map((d, idx) => (
+                  <div key={idx} className="bg-white p-2 rounded border flex flex-wrap items-center justify-between gap-2">
+                    <span><strong>{d.student_name}</strong> ({d.student_code}) • {d.phone}</span>
+                    <div className="flex gap-2">
+                      <a href={d.whatsapp_url} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold">Send WhatsApp</a>
+                      <a href={d.sms_url} className="px-2.5 py-1 rounded bg-navy-900 text-white font-bold">Send SMS</a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="grid md:grid-cols-2 gap-4">
             {announcements.map((a) => (
-              <div key={a.id} className="bg-white rounded-2xl p-4 shadow-sm border flex justify-between gap-3">
-                <div className="flex gap-3 min-w-0">
-                  {a.image_path && (
-                    <img
-                      src={resolveAssetUrl(a.image_path)}
-                      alt={a.title}
-                      className="w-16 h-16 rounded-xl object-cover border shrink-0"
-                    />
-                  )}
-                  <div className="min-w-0">
-                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-royal-700">{a.category}</span>
-                    <h4 className="font-bold text-navy-900 mt-1">{a.title}</h4>
-                    <p className="text-xs text-slate-600 mt-1">{a.content}</p>
-                    {a.event_date && <div className="text-[11px] text-slate-400 mt-1">Event Date: {a.event_date}</div>}
+              <div key={a.id} className="bg-white rounded-2xl p-4 shadow-sm border flex flex-col justify-between gap-3">
+                <div className="flex justify-between gap-3">
+                  <div className="flex gap-3 min-w-0">
+                    {a.image_path && (
+                      <img
+                        src={resolveAssetUrl(a.image_path)}
+                        alt={a.title}
+                        className="w-16 h-16 rounded-xl object-cover border shrink-0"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-blue-50 text-royal-700">{a.category}</span>
+                        {a.reference_number && (
+                          <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-amber-50 text-amber-900 border border-amber-200">
+                            {a.reference_number}
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="font-bold text-navy-900 mt-1">{a.title}</h4>
+                      <p className="text-xs text-slate-600 mt-1 whitespace-pre-line">{a.content}</p>
+                      {a.event_date && <div className="text-[11px] text-slate-400 mt-1">Event Date: {a.event_date}</div>}
+                    </div>
                   </div>
+                  <button
+                    onClick={async () => {
+                      await api.delete(`/api/admin/announcements/${a.id}`);
+                      loadAll();
+                    }}
+                    className="p-2 h-fit rounded-lg bg-red-50 text-red-600 shrink-0"
+                    title="Delete Notice"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
                 </div>
-                <button
-                  onClick={async () => {
-                    await api.delete(`/api/admin/announcements/${a.id}`);
-                    loadAll();
-                  }}
-                  className="p-2 h-fit rounded-lg bg-red-50 text-red-600"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex flex-wrap gap-2 pt-2 border-t text-xs">
+                  {a.pdf_url && (
+                    <a
+                      href={resolveAssetUrl(a.pdf_url)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 text-white font-bold"
+                    >
+                      <Download className="w-3.5 h-3.5" /> Official Circular PDF
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await api.post(`/api/admin/announcements/${a.id}/send-pdf`, {
+                        channel: "BOTH",
+                        class_id: annForm.class_id ? Number(annForm.class_id) : null,
+                      });
+                      notify(res.data.message);
+                      setCircDispatches(res.data.dispatches || []);
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                  >
+                    <Send className="w-3.5 h-3.5" /> Send Circular PDF (WA/SMS)
+                  </button>
+                </div>
               </div>
             ))}
           </div>

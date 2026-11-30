@@ -944,59 +944,181 @@ def generate_question_paper_pdf(
     confidential_mode: bool = False,
     downloaded_at_str: Optional[str] = None,
     verify_base_url: str = "https://aktp-portal.netlify.app/verify",
+    subject_code: Optional[str] = None,
 ) -> bytes:
+    """Generate a VTU/Board-style structured Question Paper PDF with 100% selectable vector text and light translucent diagonal watermarks."""
+    import xml.sax.saxutils as xmlutils
+
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=26 * mm)
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=16 * mm,
+        rightMargin=16 * mm,
+        topMargin=14 * mm,
+        bottomMargin=25 * mm,
+    )
     styles = getSampleStyleSheet()
-    hdr_title = ParagraphStyle("QPHdr", parent=styles["Heading1"], textColor=NAVY, fontSize=15, alignment=TA_CENTER, spaceAfter=2)
-    hdr_sub = ParagraphStyle("QPSub", parent=styles["Normal"], textColor=ROYAL, fontSize=10, alignment=TA_CENTER, spaceAfter=4)
-    q_style = ParagraphStyle("QPQ", parent=styles["Normal"], textColor=colors.black, fontSize=10, leading=14, spaceAfter=4)
-    opt_style = ParagraphStyle("QPOpt", parent=styles["Normal"], textColor=SLATE, fontSize=9.5, leftIndent=14, leading=13)
-    sec_style = ParagraphStyle("QPSec", parent=styles["Heading3"], textColor=NAVY, fontSize=11, spaceBefore=8, spaceAfter=4)
+    avail_w = A4[0] - 32 * mm
+    qp_code = f"AKQP-{paper_id or 0}"
+    code_badge = (subject_code or qp_code).strip().upper()
+
+    scheme_style = ParagraphStyle(
+        "QPScheme",
+        parent=styles["Normal"],
+        fontName="Times-Bold",
+        fontSize=12,
+        textColor=NAVY,
+        alignment=TA_CENTER,
+        spaceAfter=2,
+    )
+    inst_style = ParagraphStyle(
+        "QPInstTitle",
+        parent=styles["Normal"],
+        fontName="Times-Bold",
+        fontSize=12.5,
+        leading=15,
+        textColor=colors.black,
+        alignment=TA_CENTER,
+    )
+    sub_style = ParagraphStyle(
+        "QPSubjectTitle",
+        parent=styles["Normal"],
+        fontName="Times-Bold",
+        fontSize=11.5,
+        leading=14,
+        textColor=NAVY,
+        alignment=TA_CENTER,
+    )
+    note_style = ParagraphStyle(
+        "QPNote",
+        parent=styles["Normal"],
+        fontName="Times-Italic",
+        fontSize=8.6,
+        leading=11.5,
+        textColor=colors.HexColor("#1E293B"),
+        alignment=TA_LEFT,
+    )
+    q_cell_style = ParagraphStyle(
+        "QPQuestionCell",
+        parent=styles["Normal"],
+        fontName="Times-Roman",
+        fontSize=9.8,
+        leading=13.2,
+        textColor=colors.black,
+    )
+    opt_cell_style = ParagraphStyle(
+        "QPOptCell",
+        parent=styles["Normal"],
+        fontName="Times-Roman",
+        fontSize=9.2,
+        leading=12.2,
+        leftIndent=10,
+        textColor=colors.HexColor("#1E293B"),
+    )
+    sec_row_style = ParagraphStyle(
+        "QPSecRow",
+        parent=styles["Normal"],
+        fontName="Times-Bold",
+        fontSize=9.8,
+        leading=12.5,
+        textColor=NAVY,
+        alignment=TA_CENTER,
+    )
 
     story = []
+
+    # 1. Top Official Scheme Banner (clean selectable vector text)
+    story.append(Paragraph(f"{xmlutils.escape(tuition_name.upper())} — OFFICIAL EXAMINATION SCHEME", scheme_style))
+    story.append(Spacer(1, 1.5 * mm))
+
+    # 2. Register No. 8-Digit Boxes (Left) + Paper/Subject Code & Logo (Right)
+    reg_cells = [[Paragraph("<b>Reg. No.</b>", ParagraphStyle("RegLbl", parent=styles["Normal"], fontName="Times-Bold", fontSize=9))]]
+    for _ in range(8):
+        reg_cells[0].append("")
+    reg_tbl = Table(reg_cells, colWidths=[16 * mm] + [7.5 * mm] * 8, rowHeights=[7 * mm])
+    reg_tbl.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("BOX", (1, 0), (-1, 0), 0.8, colors.black),
+        ("INNERGRID", (1, 0), (-1, 0), 0.7, colors.black),
+        ("LEFTPADDING", (0, 0), (0, 0), 0),
+    ]))
+
+    right_code_p = Paragraph(
+        f"<b>{xmlutils.escape(code_badge)}</b><br/><font size='7.5' color='#475569'>Ref: {qp_code}</font>",
+        ParagraphStyle("CodeRt", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=10, alignment=TA_RIGHT, leading=11),
+    )
     resolved_logo = resolve_logo_path(logo_path)
     if resolved_logo:
-        logo_img = RLImage(str(resolved_logo), width=18 * mm, height=18 * mm)
-        top_tbl = Table([[logo_img, [Paragraph(tuition_name, hdr_title), Paragraph(title, hdr_sub)]]], colWidths=[22 * mm, 150 * mm])
-        top_tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LINEBELOW", (0, 0), (-1, -1), 1.5, NAVY)]))
-        story.append(top_tbl)
+        logo_img = RLImage(str(resolved_logo), width=13 * mm, height=13 * mm)
+        hdr_row = Table([[reg_tbl, logo_img, right_code_p]], colWidths=[avail_w - 50 * mm, 16 * mm, 34 * mm])
     else:
-        story.append(Paragraph(tuition_name, hdr_title))
-        story.append(Paragraph(title, hdr_sub))
+        hdr_row = Table([[reg_tbl, right_code_p]], colWidths=[avail_w - 40 * mm, 40 * mm])
+    hdr_row.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    story.append(hdr_row)
+    story.append(Spacer(1, 2.5 * mm))
 
-    story.append(Spacer(1, 4 * mm))
-    meta_rows = [[f"Class: {class_name}", f"Subject: {subject_name}", f"Duration: {duration_minutes} mins", f"Max Marks: {total_marks:.0f}"]]
-    if submitted_at_str:
-        meta_rows.append([
-            f"Paper ID: AKQP-{paper_id or 0}",
-            f"Exam: {(exam_name or title)[:28]}",
-            f"Submitted: {submitted_at_str}",
-            "Verified QR on Every Page",
-        ])
-    meta_tbl = Table(meta_rows, colWidths=[42 * mm, 48 * mm, 44 * mm, 40 * mm])
-    meta_tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), LIGHT_BLUE),
-        ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 8.5 if submitted_at_str else 9),
-        ("TEXTCOLOR", (0, 0), (-1, -1), NAVY),
-        ("BOX", (0, 0), (-1, -1), 0.8, ROYAL),
-        ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    # 3. Centered Exam & Subject Heading (standard crisp Times text)
+    exam_line = f"{class_name} — {(exam_name or title)}"
+    story.append(Paragraph(xmlutils.escape(exam_line), inst_style))
+    story.append(Paragraph(xmlutils.escape(f"{subject_name} ({title})"), sub_style))
+    story.append(Spacer(1, 2 * mm))
+
+    # 4. Time (left) / Submitted (center) / Max Marks (right) bar
+    sub_stamp = (submitted_at_str or datetime.now().strftime("%d %b %Y %I:%M %p")).strip()
+    meta_bar = Table(
+        [[
+            f"Time: {duration_minutes} Mins",
+            f"Submitted: {sub_stamp}",
+            f"Max. Marks: {total_marks:.0f}",
+        ]],
+        colWidths=[48 * mm, avail_w - 86 * mm, 38 * mm],
+    )
+    meta_bar.setStyle(TableStyle([
+        ("FONTNAME", (0, 0), (-1, -1), "Times-Roman"),
+        ("FONTNAME", (2, 0), (2, 0), "Times-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 9.5),
+        ("ALIGN", (0, 0), (0, 0), "LEFT"),
+        ("ALIGN", (1, 0), (1, 0), "CENTER"),
+        ("ALIGN", (2, 0), (2, 0), "RIGHT"),
+        ("LINEABOVE", (0, 0), (-1, -1), 0.7, SLATE),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.7, SLATE),
+        ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
     ]))
-    story.append(meta_tbl)
+    story.append(meta_bar)
+    story.append(Spacer(1, 2.5 * mm))
 
-    if instructions:
-        story.append(Spacer(1, 3 * mm))
-        story.append(Paragraph(f"<b>General Instructions:</b> {instructions}", opt_style))
-    if evaluation_scheme:
-        story.append(Paragraph(f"<b>Evaluation Scheme:</b> {evaluation_scheme}", opt_style))
+    # 5. Standardized Strong Board-Style Instructions Block (always present + teacher notes)
+    std_notes = [
+        "1. Answer ALL questions cleanly in strict serial order. Write your AK Register No. in the top boxes.",
+        "2. All figures / numbers in the right-hand margin (<b>M</b> column) indicate full marks.",
+        "3. Draw neat, proportionate labelled diagrams and show complete steps where applicable.",
+        "4. Strict Examination Conduct: Do not write unnecessary marks or indulge in any malpractice.",
+    ]
+    custom_instr = (instructions or "").strip()
+    if custom_instr:
+        std_notes.append(f"5. <b>Instructions:</b> {xmlutils.escape(custom_instr)}")
+    if (evaluation_scheme or "").strip():
+        std_notes.append(f"6. <b>Evaluation Scheme:</b> {xmlutils.escape(evaluation_scheme.strip())}")
 
+    note_box = Table([[Paragraph("<b>Note / Important Instructions:</b><br/>" + "<br/>".join(std_notes), note_style)]], colWidths=[avail_w])
+    note_box.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+        ("BOX", (0, 0), (-1, -1), 0.6, colors.HexColor("#94A3B8")),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.append(note_box)
+    story.append(Spacer(1, 3 * mm))
+
+    # 6. Structured VTU-Style Bordered Question Table (100% Selectable Vector Paragraphs)
     type_labels = {
-        "MCQ": "Multiple Choice Questions",
-        "FILL_IN_BLANK": "Fill in the Blanks",
-        "MATCH_FOLLOWING": "Match the Following",
+        "MCQ": "Section A — Multiple Choice Questions",
+        "FILL_IN_BLANK": "Section B — Fill in the Blanks",
+        "MATCH_FOLLOWING": "Section C — Match the Following",
         "ONE_MARK": "One-Mark Questions",
         "TWO_MARK": "Two-Mark Questions",
         "THREE_MARK": "Three-Mark Questions",
@@ -1004,87 +1126,534 @@ def generate_question_paper_pdf(
         "FIVE_MARK": "Five-Mark Questions",
         "SIX_PLUS_MARK": "Six-Mark & Long Answer Questions",
     }
+    short_codes = {
+        "MCQ": "MCQ",
+        "FILL_IN_BLANK": "FIB",
+        "MATCH_FOLLOWING": "MATCH",
+        "ONE_MARK": "1M",
+        "TWO_MARK": "2M",
+        "THREE_MARK": "3M",
+        "FOUR_MARK": "4M",
+        "FIVE_MARK": "5M",
+        "SIX_PLUS_MARK": "6M+",
+    }
+
+    q_rows = [[
+        Paragraph("<b>Q.No</b>", sec_row_style),
+        Paragraph("<b>Type</b>", sec_row_style),
+        Paragraph("<b>Questions</b>", sec_row_style),
+        Paragraph("<b>M</b>", sec_row_style),
+    ]]
+    table_styles = [
+        ("BACKGROUND", (0, 0), (-1, 0), LIGHT_BLUE),
+        ("BOX", (0, 0), (-1, -1), 0.9, colors.black),
+        ("INNERGRID", (0, 0), (-1, -1), 0.55, colors.HexColor("#475569")),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("ALIGN", (0, 0), (1, -1), "CENTER"),
+        ("ALIGN", (3, 0), (3, -1), "CENTER"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+    ]
 
     current_type = None
     for idx, q in enumerate(questions, start=1):
         qt = q["question_type"]
         if qt != current_type:
             current_type = qt
-            story.append(Paragraph(type_labels.get(qt, qt), sec_style))
-        story.append(Paragraph(f"<b>Q{idx}.</b> {q['question_text']} <i>[{q['marks']:.0f} Mark(s)]</i>", q_style))
+            r_idx = len(q_rows)
+            q_rows.append([Paragraph(f"<b>{xmlutils.escape(type_labels.get(qt, qt))}</b>", sec_row_style), "", "", ""])
+            table_styles.extend([
+                ("SPAN", (0, r_idx), (3, r_idx)),
+                ("BACKGROUND", (0, r_idx), (3, r_idx), colors.HexColor("#F1F5F9")),
+                ("ALIGN", (0, r_idx), (3, r_idx), "CENTER"),
+            ])
+
+        cell_flowables = [Paragraph(xmlutils.escape(q["question_text"]), q_cell_style)]
         if q.get("options"):
             for opt in q["options"]:
-                story.append(Paragraph(f"({opt['option_label']}) {opt['option_text']}", opt_style))
+                cell_flowables.append(
+                    Paragraph(f"<b>({xmlutils.escape(str(opt['option_label']))})</b> {xmlutils.escape(opt['option_text'])}", opt_cell_style)
+                )
         if q.get("match_pairs"):
             pair_rows = [["Column A", "Column B"]] + [[p.get("left", ""), p.get("right", "")] for p in q["match_pairs"]]
-            ptbl = Table(pair_rows, colWidths=[70 * mm, 70 * mm])
+            ptbl = Table(pair_rows, colWidths=[56 * mm, 56 * mm])
             ptbl.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, 0), LIGHT_BLUE),
+                ("FONTNAME", (0, 0), (-1, -1), "Times-Roman"),
+                ("FONTNAME", (0, 0), (-1, 0), "Times-Bold"),
                 ("GRID", (0, 0), (-1, -1), 0.5, SLATE),
-                ("FONTSIZE", (0, 0), (-1, -1), 9),
-                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("FONTSIZE", (0, 0), (-1, -1), 8.8),
+                ("LEFTPADDING", (0, 0), (-1, -1), 5),
             ]))
-            story.append(ptbl)
-            story.append(Spacer(1, 2 * mm))
+            cell_flowables.append(Spacer(1, 1.5 * mm))
+            cell_flowables.append(ptbl)
 
-    wm_label = (watermark_text or "").strip()
-    sub_stamp = (submitted_at_str or datetime.now().strftime("%d %b %Y %I:%M %p")).strip().upper()
+        q_rows.append([
+            Paragraph(f"<b>Q.{idx}</b>", ParagraphStyle("QN", parent=styles["Normal"], fontName="Times-Bold", fontSize=9.5, alignment=TA_CENTER)),
+            Paragraph(short_codes.get(qt, qt[:5]), ParagraphStyle("QT", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=8, alignment=TA_CENTER, textColor=SLATE)),
+            cell_flowables,
+            Paragraph(f"<b>{q['marks']:.0f}</b>", ParagraphStyle("QM", parent=styles["Normal"], fontName="Times-Bold", fontSize=9.5, alignment=TA_CENTER)),
+        ])
+
+    q_tbl = Table(q_rows, colWidths=[13 * mm, 16 * mm, avail_w - 43 * mm, 14 * mm], repeatRows=1)
+    q_tbl.setStyle(TableStyle(table_styles))
+    story.append(q_tbl)
+
+    # 7. Subject + AK Light Translucent Diagonal Watermark (VTU Reference Style - Never Dark/Opaque)
+    subj_raw = (subject_name or watermark_text or "AKTUITION").strip().upper()
+    if "MATH" in subj_raw:
+        subj_tok = "MATH"
+    else:
+        clean_words = [w for w in subj_raw.replace("-", " ").split() if len(w) >= 2]
+        subj_tok = clean_words[0][:8] if clean_words else "AK"
+    custom_wm = (watermark_text or "").strip().upper()
+    if custom_wm and custom_wm not in {"AK • EXAM", "AKTUITION"} and custom_wm != subj_tok:
+        subj_tok = f"{subj_tok} • {custom_wm[:12]}"
+
+    sub_wm_stamp = sub_stamp.upper()
     dl_stamp = (downloaded_at_str or datetime.now().strftime("%d %b %Y %I:%M %p")).strip().upper()
-    qp_code = f"AKQP-{paper_id or 0}"
     qp_sig = _doc_signature_hash(f"{qp_code}|{title}|{total_marks}")
     qr_url = f"{verify_base_url}?qp={paper_id or 0}&code={qp_sig}"
 
     def _draw_qp_watermark(canvas_obj, _doc):
         canvas_obj.saveState()
-        # Light transparent dark charcoal watermark ink so questions remain sharp and readable
-        dark_wm_color = colors.Color(0.08, 0.10, 0.14)
+        # VTU-style subtle light translucent slate/grey watermark so text remains sharp and easy to read
         canvas_obj.translate(A4[0] / 2.0, A4[1] / 2.0)
-        canvas_obj.rotate(36)
-        canvas_obj.setFillColor(dark_wm_color)
+        canvas_obj.rotate(38)
+        wm_color = colors.Color(0.28, 0.33, 0.42)
+        canvas_obj.setFillColor(wm_color)
         try:
-            canvas_obj.setFillAlpha(0.09)
+            canvas_obj.setFillAlpha(0.14)
         except Exception:
-            canvas_obj.setFillColor(colors.HexColor("#D1D5DB"))
+            canvas_obj.setFillColor(colors.HexColor("#CBD5E1"))
 
-        ak_band = "AK   AK   AK   AK   AK   AK   AK   AK   AK"
-        sent_band = f"TEACHER SENT: {sub_stamp}"
-        dl_band = f"CONFIDENTIAL  •  DOWNLOADED: {dl_stamp}" if confidential_mode else f"DOWNLOADED: {dl_stamp}"
+        ak_subj_band = f"- AK - {subj_tok} - AK - {subj_tok} - AK - {subj_tok} - AK -"
+        ak_only_band = "- AK - AK - AK - AK - AK - AK - AK - AK - AK -"
+        sent_band = f"AKTUITION   SENT: {sub_wm_stamp}"
+        dl_band = f"CONFIDENTIAL  •  DL: {dl_stamp}" if confidential_mode else f"AK   DL: {dl_stamp}"
 
-        canvas_obj.setFont("Helvetica-Bold", 24)
-        canvas_obj.drawCentredString(0, 82 * mm, ak_band)
+        canvas_obj.setFont("Helvetica-Bold", 19)
+        canvas_obj.drawCentredString(0, 96 * mm, ak_subj_band)
 
-        canvas_obj.setFont("Helvetica-Bold", 17)
-        canvas_obj.drawCentredString(0, 41 * mm, sent_band)
+        canvas_obj.setFont("Helvetica-Bold", 15.5)
+        canvas_obj.drawCentredString(0, 56 * mm, sent_band)
 
-        canvas_obj.setFont("Helvetica-Bold", 24)
-        canvas_obj.drawCentredString(0, 0, ak_band)
+        canvas_obj.setFont("Helvetica-Bold", 19)
+        canvas_obj.drawCentredString(0, 18 * mm, ak_only_band)
 
-        canvas_obj.setFont("Helvetica-Bold", 16 if confidential_mode else 17)
-        canvas_obj.drawCentredString(0, -41 * mm, dl_band)
+        canvas_obj.setFont("Helvetica-Bold", 19)
+        canvas_obj.drawCentredString(0, -20 * mm, ak_subj_band)
 
-        canvas_obj.setFont("Helvetica-Bold", 24)
-        canvas_obj.drawCentredString(0, -82 * mm, ak_band)
+        canvas_obj.setFont("Helvetica-Bold", 15)
+        canvas_obj.drawCentredString(0, -58 * mm, dl_band)
+
+        canvas_obj.setFont("Helvetica-Bold", 19)
+        canvas_obj.drawCentredString(0, -96 * mm, ak_only_band)
         canvas_obj.restoreState()
 
-        # Per-page QR Verification stamp on every page
+        # Crisp QR Code & Page Number Footer
         canvas_obj.saveState()
         qr_widget = QrCodeWidget(qr_url)
         qbounds = qr_widget.getBounds()
         qw = qbounds[2] - qbounds[0]
         qh = qbounds[3] - qbounds[1]
-        qr_size = 15 * mm
+        qr_size = 14.5 * mm
         d = Drawing(qr_size, qr_size, transform=[qr_size / qw, 0, 0, qr_size / qh, 0, 0])
         d.add(qr_widget)
-        renderPDF.draw(d, canvas_obj, A4[0] - 33 * mm, 7 * mm)
+        renderPDF.draw(d, canvas_obj, A4[0] - 30.5 * mm, 6.5 * mm)
 
         canvas_obj.setStrokeColor(colors.HexColor("#CBD5E1"))
         canvas_obj.setLineWidth(0.6)
-        canvas_obj.line(18 * mm, 23 * mm, A4[0] - 35 * mm, 23 * mm)
+        canvas_obj.line(16 * mm, 22 * mm, A4[0] - 33 * mm, 22 * mm)
+        canvas_obj.setFillColor(SLATE)
+        canvas_obj.setFont("Times-Roman", 8.5)
+        canvas_obj.drawCentredString(A4[0] / 2.0, 16.5 * mm, f"— Page {_doc.page} —")
         canvas_obj.setFillColor(MUTED)
-        canvas_obj.setFont("Helvetica", 7.2)
-        canvas_obj.drawString(18 * mm, 16 * mm, f"AK Tuition Verified Question Paper  |  Ref: {qp_code}-{qp_sig}  |  Page {_doc.page}")
-        canvas_obj.drawString(18 * mm, 11.5 * mm, f"Scan QR on this page to verify authenticity ({qr_url})")
+        canvas_obj.setFont("Helvetica", 7)
+        canvas_obj.drawString(16 * mm, 11.5 * mm, f"AK Tuition Verified Question Paper  |  Ref: {qp_code}-{qp_sig}  |  Subject: {subj_tok}")
+        canvas_obj.drawString(16 * mm, 7.5 * mm, f"Scan QR on this page to verify authenticity ({qr_url})")
         canvas_obj.restoreState()
 
     doc.build(story, onFirstPage=_draw_qp_watermark, onLaterPages=_draw_qp_watermark)
+    return buf.getvalue()
+
+
+def generate_student_certificate_pdf(
+    *,
+    tuition_name: str,
+    tagline: str,
+    director_name: str,
+    director_designation: str,
+    logo_path: Optional[str],
+    signature_path: Optional[str],
+    address: str,
+    phone: str,
+    certificate_code: str,
+    certificate_type: str,
+    title: str,
+    student_name: str,
+    student_code: str,
+    class_name: str,
+    achievement_details: str,
+    score_or_attendance: str,
+    award_date_str: str,
+    verify_base_url: str = "https://aktp-portal.netlify.app/verify",
+) -> bytes:
+    buf = io.BytesIO()
+    page_size = landscape(A4)
+    width, height = page_size
+    c = canvas.Canvas(buf, pagesize=page_size)
+
+    # Cream parchment canvas + multi-layer institutional border
+    c.setFillColor(CREAM)
+    c.rect(0, 0, width, height, fill=1, stroke=0)
+
+    c.setStrokeColor(NAVY)
+    c.setLineWidth(4.5)
+    c.rect(10 * mm, 10 * mm, width - 20 * mm, height - 20 * mm, stroke=1, fill=0)
+    c.setStrokeColor(GOLD)
+    c.setLineWidth(1.6)
+    c.rect(13.5 * mm, 13.5 * mm, width - 27 * mm, height - 27 * mm, stroke=1, fill=0)
+    c.setStrokeColor(MAROON)
+    c.setLineWidth(0.9)
+    c.rect(15.5 * mm, 15.5 * mm, width - 31 * mm, height - 31 * mm, stroke=1, fill=0)
+
+    for x0 in (10 * mm, width - 16 * mm):
+        for y0 in (10 * mm, height - 16 * mm):
+            c.setFillColor(GOLD)
+            c.rect(x0, y0, 6 * mm, 6 * mm, fill=1, stroke=0)
+
+    # Subtle institutional background watermark
+    c.saveState()
+    c.translate(width / 2.0, height / 2.0)
+    c.rotate(24)
+    c.setFillColor(colors.Color(0.08, 0.12, 0.24))
+    try:
+        c.setFillAlpha(0.05)
+    except Exception:
+        pass
+    c.setFont("Helvetica-Bold", 34)
+    c.drawCentredString(0, 20 * mm, f"{tuition_name.upper()}  •  OFFICIAL CERTIFICATE")
+    c.drawCentredString(0, -24 * mm, "VERIFIED ACADEMIC HONOUR  •  PIN 577144")
+    c.restoreState()
+
+    # Logo + Top Reference Strip
+    resolved_logo = resolve_logo_path(logo_path)
+    if resolved_logo:
+        c.drawImage(str(resolved_logo), 22 * mm, height - 42 * mm, width=22 * mm, height=22 * mm, mask="auto", preserveAspectRatio=True)
+
+    c.setFillColor(NAVY)
+    c.setFont("Helvetica-Bold", 8.5)
+    c.drawRightString(width - 21 * mm, height - 23 * mm, f"Certificate No.: {certificate_code}")
+    c.setFont("Helvetica", 8)
+    c.setFillColor(SLATE)
+    c.drawRightString(width - 21 * mm, height - 28 * mm, f"Date of Issue: {award_date_str}")
+
+    c.setFillColor(NAVY)
+    c.setFont("Helvetica-Bold", 20)
+    c.drawCentredString(width / 2.0, height - 27 * mm, tuition_name.upper())
+    c.setFillColor(MAROON)
+    c.setFont("Helvetica-Bold", 9.5)
+    c.drawCentredString(width / 2.0, height - 33 * mm, f"{tagline}   |   {address[:70]}")
+    c.setFillColor(SLATE)
+    c.setFont("Helvetica", 8.2)
+    c.drawCentredString(width / 2.0, height - 38 * mm, f"Academic Excellence & Verified Records Division  •  Helpline: {phone}")
+
+    # Award Ribbon Banner
+    banner_w = 185 * mm
+    banner_x = (width - banner_w) / 2.0
+    banner_y = height - 56 * mm
+    c.setFillColor(NAVY)
+    c.setStrokeColor(GOLD)
+    c.setLineWidth(1.5)
+    c.roundRect(banner_x, banner_y, banner_w, 12.5 * mm, 4, fill=1, stroke=1)
+    c.setFillColor(GOLD)
+    c.setFont("Helvetica-Bold", 14)
+    c.drawCentredString(width / 2.0, banner_y + 4 * mm, title.upper()[:58])
+
+    # Citation Block
+    c.setFillColor(SLATE)
+    c.setFont("Times-Italic", 13)
+    c.drawCentredString(width / 2.0, height - 70 * mm, "This official academic credential is proudly awarded to")
+
+    c.setFillColor(NAVY)
+    c.setFont("Times-Bold", 26)
+    c.drawCentredString(width / 2.0, height - 83 * mm, student_name.upper())
+    c.setStrokeColor(GOLD)
+    c.setLineWidth(1.2)
+    c.line(width / 2.0 - 75 * mm, height - 86.5 * mm, width / 2.0 + 75 * mm, height - 86.5 * mm)
+
+    reg_parts = [p for p in [f"Register / Ref No.: {student_code}" if student_code else "", f"Class / Batch: {class_name}" if class_name else "", f"Category: {certificate_type.replace('_', ' ').title()}"] if p]
+    c.setFillColor(ROYAL)
+    c.setFont("Helvetica-Bold", 10.5)
+    c.drawCentredString(width / 2.0, height - 93.5 * mm, "   •   ".join(reg_parts))
+
+    if score_or_attendance:
+        c.setFillColor(GOLD_LIGHT)
+        c.setStrokeColor(GOLD)
+        c.setLineWidth(1.0)
+        badge_w = 135 * mm
+        c.roundRect((width - badge_w) / 2.0, height - 107 * mm, badge_w, 9.5 * mm, 3, fill=1, stroke=1)
+        c.setFillColor(MAROON)
+        c.setFont("Helvetica-Bold", 10.5)
+        c.drawCentredString(width / 2.0, height - 103.5 * mm, f"MERIT / METRIC: {score_or_attendance[:75]}")
+
+    # Wrapped achievement details using ReportLab Paragraph
+    styles = getSampleStyleSheet()
+    body_style = ParagraphStyle(
+        "CertBody",
+        parent=styles["Normal"],
+        fontName="Times-Roman",
+        fontSize=12.5,
+        leading=17.5,
+        textColor=SLATE,
+        alignment=TA_CENTER,
+    )
+    default_desc = (
+        f"in recognition of dedicated academic commitment, exemplary conduct, and meritorious achievement "
+        f"under <b>{tuition_name}</b> during the academic term. We wish continued excellence in all future endeavours."
+    )
+    para = Paragraph(achievement_details.strip() or default_desc, body_style)
+    avail_w = width - 70 * mm
+    _pw, ph = para.wrapOn(c, avail_w, 42 * mm)
+    para.drawOn(c, 35 * mm, height - 115 * mm - ph)
+
+    # Bottom Official Seal, Verification QR Code & Director Digital Signature
+    footer_y = 22 * mm
+    _draw_official_seal(c, 46 * mm, footer_y + 18 * mm, radius=13 * mm)
+    c.setFillColor(MUTED)
+    c.setFont("Helvetica", 7.5)
+    c.drawCentredString(46 * mm, footer_y - 2 * mm, "OFFICIAL INSTITUTIONAL SEAL")
+
+    qr_url = f"{verify_base_url}?cert={certificate_code}"
+    qr_widget = QrCodeWidget(qr_url)
+    bounds = qr_widget.getBounds()
+    qr_size = 21 * mm
+    qw = bounds[2] - bounds[0]
+    qh = bounds[3] - bounds[1]
+    d = Drawing(qr_size, qr_size, transform=[qr_size / qw, 0, 0, qr_size / qh, 0, 0])
+    d.add(qr_widget)
+    qr_x = (width - qr_size) / 2.0
+    qr_y = footer_y + 5 * mm
+    c.setStrokeColor(GOLD)
+    c.setLineWidth(0.9)
+    c.roundRect(qr_x - 2 * mm, qr_y - 2 * mm, qr_size + 4 * mm, qr_size + 4 * mm, 3, fill=0, stroke=1)
+    renderPDF.draw(d, c, qr_x, qr_y)
+    c.setFillColor(NAVY)
+    c.setFont("Helvetica-Bold", 6.8)
+    c.drawCentredString(width / 2.0, footer_y - 2 * mm, f"SCAN QR TO VERIFY ({certificate_code})")
+
+    sig_x = width - 82 * mm
+    sig_cert_id = _doc_signature_hash(f"{certificate_code}|{student_name}|{title}")
+    c.setFillColor(colors.HexColor("#F0FDF4"))
+    c.setStrokeColor(EMERALD)
+    c.setLineWidth(0.8)
+    c.roundRect(sig_x, footer_y + 1 * mm, 60 * mm, 30 * mm, 3, fill=1, stroke=1)
+    resolved_sig = resolve_signature_path(signature_path)
+    if resolved_sig:
+        c.drawImage(str(resolved_sig), sig_x + 10 * mm, footer_y + 15 * mm, width=40 * mm, height=13 * mm, mask="auto", preserveAspectRatio=True)
+    else:
+        c.setFillColor(EMERALD)
+        c.setFont("Helvetica-Bold", 6.8)
+        c.drawCentredString(sig_x + 30 * mm, footer_y + 26.5 * mm, "DIGITALLY SIGNED & VERIFIED")
+        c.setFillColor(NAVY)
+        c.setFont("Times-BoldItalic", 12)
+        c.drawCentredString(sig_x + 30 * mm, footer_y + 18.5 * mm, director_name)
+        c.setFillColor(SLATE)
+        c.setFont("Helvetica", 6)
+        c.drawCentredString(sig_x + 30 * mm, footer_y + 14.5 * mm, f"Sig ID: {sig_cert_id}")
+    c.setStrokeColor(NAVY)
+    c.setLineWidth(0.7)
+    c.line(sig_x + 4 * mm, footer_y + 12 * mm, sig_x + 56 * mm, footer_y + 12 * mm)
+    c.setFillColor(NAVY)
+    c.setFont("Helvetica-Bold", 9)
+    c.drawCentredString(sig_x + 30 * mm, footer_y + 7.5 * mm, director_name)
+    c.setFillColor(SLATE)
+    c.setFont("Helvetica", 7.5)
+    c.drawCentredString(sig_x + 30 * mm, footer_y + 3 * mm, director_designation)
+
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def generate_official_circular_pdf(
+    *,
+    tuition_name: str,
+    tagline: str,
+    director_name: str,
+    director_designation: str,
+    logo_path: Optional[str],
+    signature_path: Optional[str],
+    address: str,
+    phone: str,
+    email: str,
+    reference_number: str,
+    issue_date_str: str,
+    category: str,
+    title: str,
+    content: str,
+    target_audience: str,
+    event_date_str: Optional[str] = None,
+    portal_url: str = "https://aktp-portal.netlify.app/results",
+) -> bytes:
+    buf = io.BytesIO()
+    width, height = A4
+    c = canvas.Canvas(buf, pagesize=A4)
+
+    # White formal stationery with double navy/maroon frame
+    c.setFillColor(colors.white)
+    c.rect(0, 0, width, height, fill=1, stroke=0)
+    c.setStrokeColor(NAVY)
+    c.setLineWidth(2.4)
+    c.rect(12 * mm, 12 * mm, width - 24 * mm, height - 24 * mm, stroke=1, fill=0)
+    c.setStrokeColor(GOLD)
+    c.setLineWidth(0.9)
+    c.rect(14.5 * mm, 14.5 * mm, width - 29 * mm, height - 29 * mm, stroke=1, fill=0)
+
+    # Institutional Header Banner
+    c.setFillColor(NAVY)
+    c.rect(14.5 * mm, height - 47 * mm, width - 29 * mm, 32.5 * mm, fill=1, stroke=0)
+    resolved_logo = resolve_logo_path(logo_path)
+    if resolved_logo:
+        c.drawImage(str(resolved_logo), 19 * mm, height - 43 * mm, width=23 * mm, height=23 * mm, mask="auto", preserveAspectRatio=True)
+
+    c.setFillColor(GOLD)
+    c.setFont("Helvetica-Bold", 17)
+    c.drawCentredString(width / 2.0 + 7 * mm, height - 26 * mm, tuition_name.upper())
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 8.5)
+    c.drawCentredString(width / 2.0 + 7 * mm, height - 32 * mm, tagline.upper())
+    c.setFont("Helvetica", 7.8)
+    c.drawCentredString(width / 2.0 + 7 * mm, height - 37.5 * mm, address[:82])
+    c.drawCentredString(width / 2.0 + 7 * mm, height - 42.5 * mm, f"Phone: {phone}   |   Email: {email}")
+
+    # Reference & Date Row
+    y = height - 55 * mm
+    c.setFillColor(NAVY)
+    c.setFont("Helvetica-Bold", 9.5)
+    c.drawString(20 * mm, y, f"Ref. No.: {reference_number}")
+    c.drawRightString(width - 20 * mm, y, f"Date: {issue_date_str}")
+
+    c.setStrokeColor(MAROON)
+    c.setLineWidth(1.2)
+    c.line(20 * mm, y - 3.5 * mm, width - 20 * mm, y - 3.5 * mm)
+
+    # Official Notification Banner
+    y -= 13 * mm
+    c.setFillColor(GOLD_LIGHT)
+    c.setStrokeColor(MAROON)
+    c.setLineWidth(1.0)
+    c.roundRect(20 * mm, y - 4 * mm, width - 40 * mm, 12 * mm, 3, fill=1, stroke=1)
+    c.setFillColor(MAROON)
+    c.setFont("Helvetica-Bold", 12)
+    c.drawCentredString(width / 2.0, y, f"OFFICIAL NOTIFICATION / CIRCULAR  ({category.replace('_', ' ').upper()})")
+
+    # Meta Strip (Audience & Important Date)
+    y -= 13 * mm
+    c.setFillColor(LIGHT_BLUE)
+    c.rect(20 * mm, y - 4 * mm, width - 40 * mm, 10 * mm, fill=1, stroke=0)
+    c.setFillColor(NAVY)
+    c.setFont("Helvetica-Bold", 8.5)
+    c.drawString(23 * mm, y - 0.5 * mm, f"Issued To: {target_audience.upper()} / STUDENTS & PARENTS")
+    if event_date_str:
+        c.drawRightString(width - 23 * mm, y - 0.5 * mm, f"Effective / Event Date: {event_date_str}")
+
+    # Subject Heading
+    styles = getSampleStyleSheet()
+    sub_style = ParagraphStyle(
+        "CircularSubject",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=12,
+        leading=16,
+        textColor=NAVY,
+    )
+    sub_p = Paragraph(f"<b>Subject:</b> {title}", sub_style)
+    avail_w = width - 40 * mm
+    _sw, sh = sub_p.wrapOn(c, avail_w, 30 * mm)
+    y -= (8 * mm + sh)
+    sub_p.drawOn(c, 20 * mm, y)
+
+    c.setStrokeColor(colors.HexColor("#CBD5E1"))
+    c.setLineWidth(0.7)
+    c.line(20 * mm, y - 3 * mm, width - 20 * mm, y - 3 * mm)
+
+    # Multi-paragraph Wrapped Circular Body
+    body_style = ParagraphStyle(
+        "CircularBody",
+        parent=styles["Normal"],
+        fontName="Times-Roman",
+        fontSize=11.5,
+        leading=17,
+        textColor=SLATE,
+        spaceAfter=7,
+    )
+    body_y = y - 8 * mm
+    for raw_para in (content or "").split("\n"):
+        line = raw_para.strip()
+        if not line:
+            body_y -= 4 * mm
+            continue
+        p = Paragraph(line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"), body_style)
+        _pw, ph = p.wrapOn(c, avail_w, 130 * mm)
+        if body_y - ph < 66 * mm:
+            break
+        p.drawOn(c, 20 * mm, body_y - ph)
+        body_y -= (ph + 4 * mm)
+
+    # Footer: Seal, QR Code & Official Signatory
+    footer_y = 22 * mm
+    _draw_official_seal(c, 42 * mm, footer_y + 18 * mm, radius=13 * mm)
+    c.setFillColor(MUTED)
+    c.setFont("Helvetica", 7.2)
+    c.drawString(20 * mm, footer_y - 2 * mm, f"Issued via AKTP PORTAL • Ref: {reference_number}")
+
+    qr_widget = QrCodeWidget(portal_url)
+    bounds = qr_widget.getBounds()
+    qr_size = 20 * mm
+    qw = bounds[2] - bounds[0]
+    qh = bounds[3] - bounds[1]
+    d = Drawing(qr_size, qr_size, transform=[qr_size / qw, 0, 0, qr_size / qh, 0, 0])
+    d.add(qr_widget)
+    qr_x = (width - qr_size) / 2.0
+    qr_y = footer_y + 5 * mm
+    renderPDF.draw(d, c, qr_x, qr_y)
+    c.setFillColor(NAVY)
+    c.setFont("Helvetica-Bold", 6.5)
+    c.drawCentredString(width / 2.0, footer_y - 2 * mm, "SCAN FOR OFFICIAL PORTAL")
+
+    sig_x = width - 78 * mm
+    sig_cert_id = _doc_signature_hash(f"{reference_number}|{title}|{issue_date_str}")
+    c.setFillColor(colors.HexColor("#F0FDF4"))
+    c.setStrokeColor(EMERALD)
+    c.setLineWidth(0.8)
+    c.roundRect(sig_x, footer_y + 1 * mm, 56 * mm, 30 * mm, 3, fill=1, stroke=1)
+    resolved_sig = resolve_signature_path(signature_path)
+    if resolved_sig:
+        c.drawImage(str(resolved_sig), sig_x + 8 * mm, footer_y + 15 * mm, width=40 * mm, height=13 * mm, mask="auto", preserveAspectRatio=True)
+    else:
+        c.setFillColor(EMERALD)
+        c.setFont("Helvetica-Bold", 6.8)
+        c.drawCentredString(sig_x + 28 * mm, footer_y + 26.5 * mm, "BY ORDER OF THE DIRECTOR")
+        c.setFillColor(NAVY)
+        c.setFont("Times-BoldItalic", 11.5)
+        c.drawCentredString(sig_x + 28 * mm, footer_y + 18.5 * mm, director_name)
+        c.setFillColor(SLATE)
+        c.setFont("Helvetica", 6)
+        c.drawCentredString(sig_x + 28 * mm, footer_y + 14.5 * mm, f"Ref: {sig_cert_id}")
+    c.setStrokeColor(NAVY)
+    c.setLineWidth(0.7)
+    c.line(sig_x + 3 * mm, footer_y + 12 * mm, sig_x + 53 * mm, footer_y + 12 * mm)
+    c.setFillColor(NAVY)
+    c.setFont("Helvetica-Bold", 9)
+    c.drawCentredString(sig_x + 28 * mm, footer_y + 7.5 * mm, director_name)
+    c.setFillColor(SLATE)
+    c.setFont("Helvetica", 7.3)
+    c.drawCentredString(sig_x + 28 * mm, footer_y + 3 * mm, director_designation)
+
+    c.showPage()
+    c.save()
     return buf.getvalue()

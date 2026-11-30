@@ -261,6 +261,13 @@ class QuestionPaperCreate(BaseModel):
     questions: List[QuestionInput]
 
 
+class QuestionPaperAdminApproveRequest(BaseModel):
+    regenerate_pin: bool = False
+    send_notifications: bool = True
+    staff_phone: Optional[str] = None
+    remarks: Optional[str] = None
+
+
 class TestAnswerSubmit(BaseModel):
     question_id: int
     selected_option_id: Optional[int] = None
@@ -291,6 +298,16 @@ class AnnouncementCreate(BaseModel):
     target_audience: str = "PUBLIC"
     is_published: bool = True
     is_featured: bool = False
+    reference_number: Optional[str] = None
+    is_official_circular: bool = True
+    send_pdf_notifications: bool = False
+    class_id: Optional[int] = None
+
+
+class OfficialCircularSendRequest(BaseModel):
+    channel: str = "WHATSAPP"  # WHATSAPP | SMS | BOTH
+    class_id: Optional[int] = None
+    custom_note: Optional[str] = None
 
 
 class NotificationDispatchRequest(BaseModel):
@@ -520,3 +537,22 @@ class StaffSendMarksNotificationRequest(BaseModel):
     student_id: int
     examination_id: Optional[int] = None
     send_sms_gateway: bool = True
+
+
+class StudentCertificateCreateRequest(BaseModel):
+    certificate_type: str  # COURSE_COMPLETION | HIGHEST_SCORING | GOOD_ATTENDANCE | ACADEMIC_MERIT | CUSTOM
+    title: Optional[str] = None
+    student_id: Optional[int] = None
+    student_name: Optional[str] = None
+    student_code: Optional[str] = None
+    student_phone: Optional[str] = None
+    class_name: Optional[str] = None
+    achievement_details: Optional[str] = None
+    score_or_attendance: Optional[str] = None
+    award_date: Optional[date] = None
+
+
+class StudentCertificateReviewRequest(BaseModel):
+    action: str  # APPROVE | REJECT
+    reviewer_remarks: Optional[str] = None
+    send_notifications: bool = True

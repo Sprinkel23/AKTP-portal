@@ -1,5 +1,6 @@
 import csv
 import io
+import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -32,6 +33,7 @@ from app.models import (
     Role,
     SchoolClass,
     Student,
+    StudentCertificate,
     StudentEnrollment,
     Subject,
     Teacher,
@@ -51,13 +53,16 @@ from app.schemas import (
     FeeUpdate,
     GatewayTestRequest,
     NotificationDispatchRequest,
+    OfficialCircularSendRequest,
     ParentConsentUpdate,
     PaymentCreate,
     PublishAllResultsRequest,
+    QuestionPaperAdminApproveRequest,
     ResultApprovalAction,
     RevaluationReviewRequest,
     SettingsUpdate,
     StaffCreateRequest,
+    StudentCertificateReviewRequest,
     StudentCreate,
     StudentUpdate,
     SubjectCreate,
@@ -69,13 +74,19 @@ from app.schemas import (
 from app.security import create_signed_payload, hash_password, log_audit, require_roles
 from app.services.excel_generator import generate_excel_report
 from app.services.helpers import (
+    build_certificate_pdf_bytes,
+    build_circular_pdf_bytes,
     compute_class_rank,
     compute_grade,
+    dispatch_official_circular_notifications,
     generate_next_student_code,
     generate_unique_password,
     get_or_create_settings,
+    hard_delete_student_record,
     list_revaluations_serialized,
+    next_circular_reference,
     process_revaluation_review,
+    serialize_certificate,
 )
 from app.services.notifications import (
     build_direct_links,
@@ -514,16 +525,7 @@ def deactivate_or_delete_student(student_id: int, hard_delete: bool = False, req
     if not st:
         raise HTTPException(status_code=404, detail="Student not found.")
     if hard_delete:
-        code = st.student_code
-        user = st.user
-        db.query(Notification).filter(Notification.student_id == st.id).delete()
-        db.query(Attendance).filter(Attendance.student_id == st.id).delete()
-        db.query(Mark).filter(Mark.student_id == st.id).delete()
-        db.query(Payment).filter(Payment.student_id == st.id).delete()
-        db.delete(st)
-        if user:
-            db.query(AuditLog).filter(AuditLog.user_id == user.id).update({"user_id": None})
-            db.delete(user)
+        code = hard_delete_student_record(db, st)
         log_audit(db, current_user.id, "DELETE_STUDENT", "student", code, None, request)
         db.commit()
         return {"message": f"Student {code} permanently deleted."}
@@ -765,7 +767,7 @@ def list_teacher_attendance(attendance_date: Optional[date] = None, db: Session 
     q = db.query(TeacherAttendance)
     if attendance_date:
         q = q.filter(TeacherAttendance.attendance_date == attendance_date)
-    rows = q.order_by(TeacherAttendance.attendance_date.desc()).limit(100).all()
+    rows = q.order_by(TeacherAttendance.attendance_date.desc()).all()
     return [
         {
             "id": r.id,
@@ -2014,12 +2016,15 @@ def list_announcements(db: Session = Depends(get_db)):
             "id": a.id,
             "title": a.title,
             "category": a.category,
+            "reference_number": a.reference_number or f"AKTP/CIR/{a.created_at.year}/{a.id:03d}",
+            "is_official_circular": bool(getattr(a, "is_official_circular", True)),
             "content": a.content,
             "event_date": a.event_date.isoformat() if a.event_date else None,
             "target_audience": a.target_audience,
             "is_published": a.is_published,
             "is_featured": a.is_featured,
             "image_path": a.image_path,
+            "pdf_url": f"/api/public/announcements/{a.id}/pdf",
             "created_at": a.created_at.isoformat(),
         }
         for a in items
@@ -2046,9 +2051,12 @@ async def upload_announcement_photo(
 
 @router.post("/announcements")
 def create_announcement(payload: AnnouncementCreate, current_user: User = Depends(require_roles(["admin"])), db: Session = Depends(get_db)):
+    ref_no = (payload.reference_number or "").strip() or next_circular_reference(db)
     a = Announcement(
         title=payload.title.strip(),
         category=payload.category.strip().upper(),
+        reference_number=ref_no,
+        is_official_circular=bool(payload.is_official_circular),
         content=payload.content.strip(),
         event_date=payload.event_date,
         target_audience=payload.target_audience.strip().upper(),
@@ -2059,17 +2067,55 @@ def create_announcement(payload: AnnouncementCreate, current_user: User = Depend
     )
     db.add(a)
     db.flush()
+    dispatches = []
     if a.is_published:
-        dispatch_group_workflow_event(
-            db,
-            event_type="ANNOUNCEMENT_POSTED",
-            title=f"{a.category}: {a.title}",
-            message=a.content[:260],
-            entity_id=str(a.id),
-        )
+        if payload.send_pdf_notifications:
+            dispatches = dispatch_official_circular_notifications(db, a, channel="WHATSAPP", class_id=payload.class_id)
+        else:
+            dispatch_group_workflow_event(
+                db,
+                event_type="ANNOUNCEMENT_POSTED",
+                title=f"Official Circular ({ref_no}) • {a.category}: {a.title}",
+                message=a.content[:260],
+                entity_id=str(a.id),
+            )
     db.commit()
     db.refresh(a)
-    return {"id": a.id, "title": a.title, "image_path": a.image_path}
+    return {
+        "id": a.id,
+        "title": a.title,
+        "reference_number": a.reference_number,
+        "is_official_circular": a.is_official_circular,
+        "image_path": a.image_path,
+        "pdf_url": f"/api/public/announcements/{a.id}/pdf",
+        "dispatches": dispatches,
+    }
+
+
+@router.post("/announcements/{ann_id}/send-pdf")
+def send_official_circular_pdf(
+    ann_id: int,
+    payload: OfficialCircularSendRequest,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    a = db.query(Announcement).filter(Announcement.id == ann_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="Official notification / circular not found.")
+    dispatches = dispatch_official_circular_notifications(
+        db,
+        a,
+        channel=payload.channel,
+        class_id=payload.class_id,
+        custom_note=payload.custom_note,
+    )
+    log_audit(db, current_user.id, "SEND_CIRCULAR_PDF", "announcement", str(a.id), {"count": len(dispatches)})
+    db.commit()
+    return {
+        "message": f"Official Circular PDF sent to {len(dispatches)} registered contact(s).",
+        "dispatches": dispatches,
+        "pdf_url": f"/api/public/announcements/{a.id}/pdf",
+    }
 
 
 @router.delete("/announcements/{ann_id}")
@@ -2086,7 +2132,7 @@ def delete_announcement(ann_id: int, db: Session = Depends(get_db)):
 
 @router.get("/notifications")
 def list_notifications(db: Session = Depends(get_db)):
-    items = db.query(Notification).order_by(Notification.created_at.desc()).limit(200).all()
+    items = db.query(Notification).order_by(Notification.created_at.desc()).all()
     settings = get_or_create_settings(db)
     return {
         "mode": gateway_status_summary(settings),
@@ -2777,17 +2823,119 @@ def admin_list_question_papers(db: Session = Depends(get_db)):
             "title": qp.title,
             "class_name": f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
             "subject_name": qp.subject.name if qp.subject else "",
+            "subject_code": qp.subject.code if qp.subject else f"AKQP-{qp.id}",
             "exam_name": qp.examination.name if qp.examination else qp.title,
             "teacher_name": teacher_map.get(qp.teacher_id, "Faculty"),
             "duration_minutes": qp.duration_minutes,
             "total_marks": float(qp.total_marks),
             "question_count": len(qp.questions),
+            "instructions": qp.instructions or "",
+            "evaluation_scheme": qp.evaluation_scheme or "",
             "watermark_text": qp.watermark_text,
             "submitted_at": qp.created_at.isoformat(),
             "submitted_at_label": _fmt_ist(qp.created_at),
+            "admin_approved": bool(getattr(qp, "admin_approved", False)),
+            "approved_at_label": _fmt_ist(qp.approved_at) if getattr(qp, "approved_at", None) else None,
+            "staff_download_pin": getattr(qp, "staff_download_pin", None),
+            "staff_downloaded_at_label": _fmt_ist(qp.staff_downloaded_at) if getattr(qp, "staff_downloaded_at", None) else None,
+            "staff_downloaded_by": getattr(qp, "staff_downloaded_by", None),
+            "staff_download_count": int(getattr(qp, "staff_download_count", 0) or 0),
+            "questions": [
+                {
+                    "id": q.id,
+                    "question_type": q.question_type,
+                    "question_text": q.question_text,
+                    "marks": float(q.marks),
+                    "match_pairs": q.match_pairs or [],
+                    "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
+                }
+                for q in qp.questions
+            ],
         }
         for qp in papers
     ]
+
+
+@router.post("/question-papers/{paper_id}/approve")
+def admin_approve_dispatch_question_paper(
+    paper_id: int,
+    payload: QuestionPaperAdminApproveRequest,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+
+    if not qp.staff_download_pin or payload.regenerate_pin:
+        qp.staff_download_pin = "".join(secrets.choice("0123456789") for _ in range(6))
+    qp.admin_approved = True
+    qp.approved_by_user_id = current_user.id
+    qp.approved_at = datetime.utcnow()
+    db.flush()
+
+    dispatches = []
+    if payload.send_notifications:
+        staff_role = db.query(Role).filter(Role.name == "staff").first()
+        staff_users = (
+            db.query(User).filter(User.role_id == staff_role.id, User.is_active == True).all()
+            if staff_role
+            else []
+        )
+        target_phones = []
+        if payload.staff_phone and payload.staff_phone.strip():
+            target_phones.append(("Authorized Staff", payload.staff_phone.strip(), None))
+        for su in staff_users:
+            if su.phone:
+                target_phones.append((su.full_name, su.phone, su.id))
+
+        cls_lbl = f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else ""
+        sb_lbl = qp.subject.name if qp.subject else ""
+        msg = (
+            f"AK TUITION - SECURE QUESTION PAPER AUTHORIZED\n"
+            f"Paper: {qp.title} (AKQP-{qp.id})\n"
+            f"Class/Subject: {cls_lbl} • {sb_lbl}\n"
+            f"Secure Staff Download PIN: {qp.staff_download_pin}\n"
+            f"Log in to Staff Portal -> Confidential Papers & enter this PIN to preview/download."
+        )
+        seen = set()
+        ts = int(datetime.utcnow().timestamp())
+        for staff_name, raw_phone, uid in target_phones:
+            clean_p = raw_phone.strip()
+            tail = "".join(ch for ch in clean_p if ch.isdigit())[-10:]
+            if not clean_p or not tail or tail in seen:
+                continue
+            seen.add(tail)
+            send_notification(
+                db,
+                recipient_phone=clean_p,
+                channel="WHATSAPP",
+                notification_type="QP_SECURE_PIN",
+                message=msg,
+                dedup_key=f"QP_PIN_{qp.id}_{tail}_{ts}",
+                recipient_user_id=uid,
+            )
+            dispatches.append({"staff_name": staff_name, "phone": clean_p, **build_direct_links(clean_p, msg)})
+
+    dispatch_group_workflow_event(
+        db,
+        event_type="QP_ADMIN_APPROVED",
+        title=f"Question Paper Approved & Dispatched (AKQP-{qp.id})",
+        message=f"Admin approved {qp.title} ({qp.subject.name if qp.subject else ''}) for Authorized Staff download with secure PIN.",
+        entity_id=str(qp.id),
+    )
+    log_audit(db, current_user.id, "ADMIN_APPROVE_DISPATCH_QP", "question_paper", str(qp.id), {"remarks": payload.remarks}, request)
+    db.commit()
+    db.refresh(qp)
+    return {
+        "id": qp.id,
+        "admin_approved": True,
+        "approved_at_label": _fmt_ist(qp.approved_at),
+        "staff_download_pin": qp.staff_download_pin,
+        "dispatches": dispatches,
+        "message": f"Question paper AKQP-{qp.id} approved! Secure Staff Download PIN generated: {qp.staff_download_pin}",
+    }
 
 
 @router.get("/question-papers/{paper_id}/pdf")
@@ -2822,6 +2970,7 @@ def admin_download_confidential_question_paper_pdf(
         exam_name=exam_name,
         confidential_mode=True,
         downloaded_at_str=downloaded_at_str,
+        subject_code=qp.subject.code if qp.subject else None,
         questions=[
             {
                 "question_type": q.question_type,
@@ -2868,7 +3017,7 @@ def admin_review_revaluation(
 
 
 @router.get("/audit-logs")
-def list_audit_logs(limit: int = 100, db: Session = Depends(get_db)):
+def list_audit_logs(limit: int = 500, db: Session = Depends(get_db)):
     logs = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(limit).all()
     return [
         {
@@ -2883,3 +3032,116 @@ def list_audit_logs(limit: int = 100, db: Session = Depends(get_db)):
         }
         for l in logs
     ]
+
+
+# ---------------- STUDENT CERTIFICATES (ADMIN REVIEW, APPROVE & PUBLISH) ----------------
+
+@router.get("/certificates")
+def admin_list_certificates(db: Session = Depends(get_db)):
+    rows = db.query(StudentCertificate).order_by(StudentCertificate.created_at.desc()).all()
+    return [serialize_certificate(c) for c in rows]
+
+
+@router.get("/certificates/{cert_id}/pdf")
+def admin_download_certificate_pdf(cert_id: int, db: Session = Depends(get_db)):
+    cert = db.query(StudentCertificate).filter(StudentCertificate.id == cert_id).first()
+    if not cert:
+        raise HTTPException(status_code=404, detail="Certificate not found.")
+    pdf_bytes = build_certificate_pdf_bytes(db, cert)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="AK_Certificate_{cert.certificate_code}.pdf"'},
+    )
+
+
+@router.post("/certificates/{cert_id}/review")
+def admin_review_certificate(
+    cert_id: int,
+    payload: StudentCertificateReviewRequest,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    cert = db.query(StudentCertificate).filter(StudentCertificate.id == cert_id).first()
+    if not cert:
+        raise HTTPException(status_code=404, detail="Certificate not found.")
+    act = (payload.action or "").strip().upper()
+    if act not in {"APPROVE", "REJECT"}:
+        raise HTTPException(status_code=400, detail="Action must be APPROVE or REJECT.")
+
+    cert.reviewed_by_user_id = current_user.id
+    cert.reviewer_remarks = (payload.reviewer_remarks or "").strip() or None
+
+    if act == "REJECT":
+        cert.status = "REJECTED"
+        log_audit(db, current_user.id, "REJECT_CERTIFICATE", "certificate", cert.certificate_code, None, request)
+        db.commit()
+        db.refresh(cert)
+        return {"certificate": serialize_certificate(cert), "message": f"Certificate {cert.certificate_code} marked REJECTED."}
+
+    cert.status = "PUBLISHED"
+    cert.published_at = datetime.utcnow()
+    db.flush()
+    ser = serialize_certificate(cert)
+    dispatches = []
+    if payload.send_notifications:
+        phones = []
+        if cert.student_phone:
+            phones.append(cert.student_phone)
+        if cert.student:
+            for p in (cert.student.student_phone, cert.student.parent_phone):
+                if p:
+                    phones.append(p)
+        msg = (
+            f"CONGRATULATIONS FROM AK TUITION!\n"
+            f"{cert.title} ({cert.certificate_code}) has been APPROVED & PUBLISHED for {cert.student_name}.\n"
+            + (f"Achievement: {cert.score_or_attendance}\n" if cert.score_or_attendance else "")
+            + f"Download PDF: {ser['public_pdf_url']}\n"
+            + f"Verify QR: {ser['verify_url']}"
+        )
+        seen = set()
+        ts = int(datetime.utcnow().timestamp())
+        for raw_p in phones:
+            clean_p = raw_p.strip()
+            tail = "".join(ch for ch in clean_p if ch.isdigit())[-10:]
+            if not clean_p or not tail or tail in seen:
+                continue
+            seen.add(tail)
+            send_notification(
+                db,
+                recipient_phone=clean_p,
+                channel="WHATSAPP",
+                notification_type="CERTIFICATE_PUBLISHED",
+                message=msg,
+                dedup_key=f"CERT_{cert.certificate_code}_{tail}_{ts}",
+                recipient_user_id=cert.student.user_id if cert.student else None,
+                student_id=cert.student_id,
+            )
+            dispatches.append({"phone": clean_p, **build_direct_links(clean_p, msg)})
+
+    dispatch_group_workflow_event(
+        db,
+        event_type="CERTIFICATE_PUBLISHED",
+        title=f"Official Certificate Published: {cert.title}",
+        message=f"Awarded to {cert.student_name} ({cert.certificate_code}). Verify: {ser['verify_url']}",
+        entity_id=cert.certificate_code,
+    )
+    log_audit(db, current_user.id, "PUBLISH_CERTIFICATE", "certificate", cert.certificate_code, None, request)
+    db.commit()
+    db.refresh(cert)
+    return {
+        "certificate": serialize_certificate(cert),
+        "dispatches": dispatches,
+        "message": f"Certificate {cert.certificate_code} approved & published!",
+    }
+
+
+@router.delete("/certificates/{cert_id}")
+def admin_delete_certificate(cert_id: int, db: Session = Depends(get_db)):
+    cert = db.query(StudentCertificate).filter(StudentCertificate.id == cert_id).first()
+    if not cert:
+        raise HTTPException(status_code=404, detail="Certificate not found.")
+    db.delete(cert)
+    db.commit()
+    return {"message": f"Certificate {cert.certificate_code} deleted."}

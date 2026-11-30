@@ -706,10 +706,41 @@ def run_verification():
         assert qr_qp_ver.status_code == 200 and qr_qp_ver.json()["verified"] is True
         assert qr_qp_ver.json()["paper_code"] == f"AKQP-{ai_qp_id}"
 
-        staff_qp_pdf = client.get(f"/api/staff/question-papers/{ai_qp_id}/pdf", headers=auth_header(staff_auth["access_token"]))
-        assert staff_qp_pdf.status_code == 200 and staff_qp_pdf.content.startswith(b"%PDF")
+        # Before Admin approval, Staff cannot access or download unapproved paper
+        unapproved_staff_list = client.get("/api/staff/question-papers", headers=auth_header(staff_auth["access_token"])).json()
+        assert not any(p["id"] == ai_qp_id for p in unapproved_staff_list)
+        assert client.get(f"/api/staff/question-papers/{ai_qp_id}/pdf?pin=000000", headers=auth_header(staff_auth["access_token"])).status_code == 403
+
+        # Admin previews standard PDF & approves + auto-generates 6-digit PIN
         admin_qp_pdf = client.get(f"/api/admin/question-papers/{ai_qp_id}/pdf", headers=auth_header(admin_auth["access_token"]))
         assert admin_qp_pdf.status_code == 200 and admin_qp_pdf.content.startswith(b"%PDF")
+        adm_qp_approve = client.post(
+            f"/api/admin/question-papers/{ai_qp_id}/approve",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"send_notifications": True},
+        )
+        assert adm_qp_approve.status_code == 200, adm_qp_approve.text
+        qp_pin = adm_qp_approve.json()["staff_download_pin"]
+        assert len(qp_pin) == 6 and qp_pin.isdigit()
+
+        # Staff sees approved paper, wrong PIN fails (403), right PIN unlocks selectable preview & PDF download + records download time
+        approved_staff_list = client.get("/api/staff/question-papers", headers=auth_header(staff_auth["access_token"])).json()
+        assert any(p["id"] == ai_qp_id for p in approved_staff_list)
+        assert client.get(f"/api/staff/question-papers/{ai_qp_id}/pdf?pin=999999", headers=auth_header(staff_auth["access_token"])).status_code == 403
+        stf_prev = client.post(
+            f"/api/staff/question-papers/{ai_qp_id}/preview",
+            headers=auth_header(staff_auth["access_token"]),
+            json={"pin": qp_pin},
+        )
+        assert stf_prev.status_code == 200 and len(stf_prev.json()["questions"]) >= 1
+        staff_qp_pdf = client.get(
+            f"/api/staff/question-papers/{ai_qp_id}/pdf?pin={qp_pin}",
+            headers=auth_header(staff_auth["access_token"]),
+        )
+        assert staff_qp_pdf.status_code == 200 and staff_qp_pdf.content.startswith(b"%PDF")
+        adm_qp_after = client.get("/api/admin/question-papers", headers=auth_header(admin_auth["access_token"])).json()
+        matched_adm_qp = next(p for p in adm_qp_after if p["id"] == ai_qp_id)
+        assert matched_adm_qp["staff_download_count"] >= 1 and matched_adm_qp.get("staff_downloaded_at_label")
 
         # Staff initial load endpoints (classes, students, examinations, question-papers, fees, marks matrix)
         stf_cls = client.get("/api/staff/classes", headers=auth_header(staff_auth["access_token"]))
@@ -840,6 +871,87 @@ def run_verification():
 
         # Cleanup test student so seeded state stays tidy
         client.delete(f"/api/admin/students/{new_sid}?hard_delete=true", headers=auth_header(admin_auth["access_token"]))
+
+        # 15. Teacher Add + Delete Student, Certificates Workflow (Teacher -> Admin Preview/Approve/Publish -> Student/QR PDF), Official Circular PDF
+        t_tmp_st = client.post(
+            "/api/teacher/students",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "student_name": "Temp Delete Student",
+                "class_id": class10["id"],
+                "section": "A",
+                "parent_name": "Parent Temp",
+                "parent_phone": "+919900001234",
+            },
+        )
+        assert t_tmp_st.status_code == 200, t_tmp_st.text
+        tmp_st_id = t_tmp_st.json()["id"]
+        t_del = client.delete(f"/api/teacher/students/{tmp_st_id}?hard_delete=true", headers=auth_header(teacher_auth["access_token"]))
+        assert t_del.status_code == 200, t_del.text
+        t_list_after = client.get("/api/teacher/students", headers=auth_header(teacher_auth["access_token"])).json()
+        assert not any(s["id"] == tmp_st_id for s in t_list_after)
+
+        # Certificate flow: Teacher creates -> Admin previews PDF & approves/publishes -> Student & Public QR download PDF
+        c_create = client.post(
+            "/api/teacher/certificates",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "certificate_type": "COURSE_COMPLETION",
+                "student_id": student_auth["user"]["student_id"],
+                "student_name": "Aarav Sharma",
+                "score_or_attendance": "98.5% Highest Scorer & 100% Attendance",
+                "achievement_details": "Awarded for outstanding performance in Class 10 Mathematics & Science.",
+            },
+        )
+        assert c_create.status_code == 200, c_create.text
+        cert_id = c_create.json()["certificate"]["id"]
+        cert_code = c_create.json()["certificate"]["certificate_code"]
+        assert c_create.json()["certificate"]["status"] == "PENDING"
+        assert client.get(f"/api/teacher/certificates/{cert_id}/pdf", headers=auth_header(teacher_auth["access_token"])).content.startswith(b"%PDF")
+        assert client.get(f"/api/admin/certificates/{cert_id}/pdf", headers=auth_header(admin_auth["access_token"])).content.startswith(b"%PDF")
+
+        c_pub = client.post(
+            f"/api/admin/certificates/{cert_id}/review",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"action": "APPROVE", "reviewer_remarks": "Verified merit award", "send_notifications": True},
+        )
+        assert c_pub.status_code == 200 and c_pub.json()["certificate"]["status"] == "PUBLISHED", c_pub.text
+        st_certs = client.get("/api/student/certificates", headers=auth_header(student_auth["access_token"])).json()
+        assert any(c["certificate_code"] == cert_code for c in st_certs)
+        assert client.get(f"/api/student/certificates/{cert_id}/pdf", headers=auth_header(student_auth["access_token"])).content.startswith(b"%PDF")
+        cert_verify = client.get(f"/api/public/verify-certificate?cert={cert_code}")
+        assert cert_verify.status_code == 200 and cert_verify.json()["certificate_code"] == cert_code
+        pub_cert_tok = cert_verify.json()["download_token"]
+        assert client.get(f"/api/public/certificate/pdf?token={pub_cert_tok}").content.startswith(b"%PDF")
+        client.delete(f"/api/admin/certificates/{cert_id}", headers=auth_header(admin_auth["access_token"]))
+
+        # Official Circular PDF flow: Admin publishes circular -> public front page & PDF download -> Admin send WA/SMS PDF -> cleanup
+        cir_res = client.post(
+            "/api/admin/announcements",
+            headers=auth_header(admin_auth["access_token"]),
+            json={
+                "title": "Official SSLC Model Result Declaration Notification",
+                "category": "RESULT",
+                "content": "Results for SSLC Model Examination have been formally declared. Students may verify and download their official Marks Cards using Register No. or Mobile OTP on /results.",
+                "target_audience": "PUBLIC",
+                "is_official_circular": True,
+            },
+        )
+        assert cir_res.status_code == 200, cir_res.text
+        cir_id = cir_res.json()["id"]
+        assert cir_res.json()["reference_number"].startswith("AKTP/CIR/")
+        cir_pdf = client.get(f"/api/public/announcements/{cir_id}/pdf")
+        assert cir_pdf.status_code == 200 and cir_pdf.content.startswith(b"%PDF")
+        res_board = client.get("/api/public/results/announcements").json()
+        assert any(a["id"] == cir_id and a["pdf_url"].endswith(f"/announcements/{cir_id}/pdf") for a in res_board["announcements"])
+        cir_send = client.post(
+            f"/api/admin/announcements/{cir_id}/send-pdf",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"channel": "WHATSAPP"},
+        )
+        assert cir_send.status_code == 200 and len(cir_send.json()["dispatches"]) > 0
+        client.delete(f"/api/admin/announcements/{cir_id}", headers=auth_header(admin_auth["access_token"]))
+
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")
 
 
