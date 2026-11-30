@@ -140,12 +140,55 @@ def staff_dashboard(
 
 @router.get("/classes")
 def staff_classes_and_subjects(db: Session = Depends(get_db)):
-    classes = db.query(SchoolClass).order_by(SchoolClass.numeric_level.asc(), SchoolClass.section.asc()).all()
+    classes = db.query(SchoolClass).order_by(SchoolClass.grade_level.asc(), SchoolClass.section.asc()).all()
     subjects = db.query(Subject).filter(Subject.is_active == True).order_by(Subject.name.asc()).all()
+    counts = dict(
+        db.query(Student.class_id, func.count(Student.id))
+        .filter(Student.is_active == True)
+        .group_by(Student.class_id)
+        .all()
+    )
     return {
-        "classes": [{"id": c.id, "name": c.name, "section": c.section} for c in classes],
+        "classes": [
+            {"id": c.id, "name": c.name, "section": c.section, "student_count": int(counts.get(c.id, 0))}
+            for c in classes
+        ],
         "subjects": [{"id": s.id, "name": s.name, "code": s.code} for s in subjects],
     }
+
+
+@router.get("/students")
+def staff_list_students(
+    class_id: Optional[int] = None,
+    q: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    query = db.query(Student).filter(Student.is_active == True)
+    if class_id:
+        query = query.filter(Student.class_id == class_id)
+    if q and q.strip():
+        pat = f"%{q.strip()}%"
+        query = query.filter(
+            (Student.student_name.ilike(pat))
+            | (Student.student_code.ilike(pat))
+            | (Student.student_phone.ilike(pat))
+            | (Student.parent_phone.ilike(pat))
+        )
+    rows = query.order_by(Student.student_code.asc()).all()
+    return [
+        {
+            "id": s.id,
+            "student_code": s.student_code,
+            "student_name": s.student_name,
+            "class_id": s.class_id,
+            "class_name": f"{s.school_class.name} ({s.section})" if s.school_class else "",
+            "section": s.section,
+            "student_phone": s.student_phone,
+            "parent_name": s.parent_name,
+            "parent_phone": s.parent_phone,
+        }
+        for s in rows
+    ]
 
 
 @router.get("/examinations")

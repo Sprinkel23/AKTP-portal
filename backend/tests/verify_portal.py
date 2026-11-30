@@ -711,12 +711,36 @@ def run_verification():
         admin_qp_pdf = client.get(f"/api/admin/question-papers/{ai_qp_id}/pdf", headers=auth_header(admin_auth["access_token"]))
         assert admin_qp_pdf.status_code == 200 and admin_qp_pdf.content.startswith(b"%PDF")
 
-        # Staff marks matrix, result sheet PDF, send marks SMS/WA, and fee receipt SMS/WA
+        # Staff initial load endpoints (classes, students, examinations, question-papers, fees, marks matrix)
+        stf_cls = client.get("/api/staff/classes", headers=auth_header(staff_auth["access_token"]))
+        assert stf_cls.status_code == 200 and len(stf_cls.json()["classes"]) >= 10
+        stf_students = client.get("/api/staff/students?q=AK", headers=auth_header(staff_auth["access_token"]))
+        assert stf_students.status_code == 200 and len(stf_students.json()) >= 1
+        assert client.get("/api/staff/examinations", headers=auth_header(staff_auth["access_token"])).status_code == 200
+        assert client.get("/api/staff/question-papers", headers=auth_header(staff_auth["access_token"])).status_code == 200
+        assert client.get("/api/staff/fees/collections", headers=auth_header(staff_auth["access_token"])).status_code == 200
+        assert client.get("/api/staff/results-summary?include_pending=true", headers=auth_header(staff_auth["access_token"])).status_code == 200
+
         stf_matrix = client.get(
             f"/api/staff/marks/matrix?class_id={class10['id']}&examination_id={target_ex['id']}",
             headers=auth_header(staff_auth["access_token"]),
         )
         assert stf_matrix.status_code == 200 and len(stf_matrix.json()["students"]) >= 1
+
+        # Staff quick marks entry for a student
+        stf_quick_save = client.post(
+            "/api/staff/marks/bulk-all-subjects",
+            headers=auth_header(staff_auth["access_token"]),
+            json={
+                "exam_name": f"Staff Check Test {run_tag}",
+                "exam_type": "UNIT_TEST",
+                "class_id": class10["id"],
+                "submit_for_approval": False,
+                "subjects": [{"subject_id": target_es["subject_id"], "max_marks": 50}],
+                "entries": [{"student_id": student_auth["user"]["student_id"], "scores": {target_es["subject_id"]: 45}}],
+            },
+        )
+        assert stf_quick_save.status_code == 200, stf_quick_save.text
 
         stf_res_pdf = client.get("/api/staff/results-pdf?include_pending=true", headers=auth_header(staff_auth["access_token"]))
         assert stf_res_pdf.status_code == 200 and stf_res_pdf.content.startswith(b"%PDF")

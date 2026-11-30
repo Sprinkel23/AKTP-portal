@@ -2,12 +2,13 @@ import React, { useEffect, useState } from "react";
 import {
   LayoutDashboard,
   FileEdit,
-  FileText,
+  Users,
   IndianRupee,
   Download,
   Send,
   ShieldCheck,
   Clock,
+  Search,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
 import api, { downloadAuthorizedFile } from "../api/client";
@@ -17,11 +18,22 @@ export default function StaffPortal() {
   const [dash, setDash] = useState(null);
   const [classes, setClasses] = useState([]);
   const [subjects, setSubjects] = useState([]);
+  const [students, setStudents] = useState([]);
   const [exams, setExams] = useState([]);
   const [papers, setPapers] = useState([]);
   const [feeData, setFeeData] = useState({ students: [], collections: [] });
   const [resultRows, setResultRows] = useState([]);
   const [toast, setToast] = useState({ type: "", text: "" });
+  const [studentQuery, setStudentQuery] = useState("");
+  const [quickStudentId, setQuickStudentId] = useState("");
+  const [quickExamCfg, setQuickExamCfg] = useState({
+    examination_id: "",
+    exam_name: "",
+    exam_type: "UNIT_TEST",
+    exam_date: new Date().toISOString().slice(0, 10),
+  });
+  const [quickScores, setQuickScores] = useState({});
+  const [quickMaxMarks, setQuickMaxMarks] = useState({});
 
   // Marks matrix state
   const [matrixCfg, setMatrixCfg] = useState({
@@ -57,24 +69,41 @@ export default function StaffPortal() {
 
   const loadAll = async () => {
     try {
-      const [dRes, clsRes, exRes, qpRes, feeRes, sumRes] = await Promise.all([
-        api.get("/api/staff/dashboard"),
-        api.get("/api/staff/classes"),
-        api.get("/api/staff/examinations"),
-        api.get("/api/staff/question-papers"),
-        api.get("/api/staff/fees/collections"),
-        api.get("/api/staff/results-summary?include_pending=true"),
+      const safe = (p, fallback) => p.catch((err) => {
+        console.error(err);
+        return { data: fallback };
+      });
+      const [dRes, clsRes, stRes, exRes, qpRes, feeRes, sumRes] = await Promise.all([
+        safe(api.get("/api/staff/dashboard"), null),
+        safe(api.get("/api/staff/classes"), { classes: [], subjects: [] }),
+        safe(api.get("/api/staff/students"), []),
+        safe(api.get("/api/staff/examinations"), []),
+        safe(api.get("/api/staff/question-papers"), []),
+        safe(api.get("/api/staff/fees/collections"), { students: [], collections: [] }),
+        safe(api.get("/api/staff/results-summary?include_pending=true"), { rows: [] }),
       ]);
-      setDash(dRes.data);
-      const clsList = clsRes.data.classes || [];
+      if (dRes.data) setDash(dRes.data);
+      const clsList = clsRes.data?.classes || [];
+      const subjList = clsRes.data?.subjects || [];
       setClasses(clsList);
-      setSubjects(clsRes.data.subjects || []);
+      setSubjects(subjList);
+      const stList = stRes.data || [];
+      setStudents(stList);
       setExams(exRes.data || []);
       setPapers(qpRes.data || []);
       setFeeData(feeRes.data || { students: [], collections: [] });
       setResultRows(sumRes.data?.rows || []);
       if (clsList.length && !matrixCfg.class_id) {
-        setMatrixCfg((prev) => ({ ...prev, class_id: String(clsList[0].id) }));
+        const firstPopulated = clsList.find((c) => Number(c.student_count || 0) > 0) || clsList[0];
+        setMatrixCfg((prev) => ({ ...prev, class_id: String(firstPopulated.id) }));
+      }
+      if (subjList.length) {
+        setQuickMaxMarks((prev) => {
+          if (Object.keys(prev).length) return prev;
+          const init = {};
+          subjList.forEach((s) => { init[s.id] = 100; });
+          return init;
+        });
       }
     } catch (err) {
       notify(err.response?.data?.detail || "Failed to load Staff Portal data.", "error");
@@ -162,12 +191,85 @@ export default function StaffPortal() {
     }
   };
 
+  const handleOpenStudentForMarks = async (stObj, examId = "") => {
+    if (!stObj) return;
+    setQuickStudentId(String(stObj.id));
+    setTab("marks");
+    try {
+      const res = await api.get(`/api/staff/marks/matrix?class_id=${stObj.class_id}${examId ? `&examination_id=${examId}` : ""}`);
+      const row = (res.data.students || []).find((x) => x.student_id === stObj.id);
+      const nextScores = {};
+      const nextMax = {};
+      (res.data.subjects || []).forEach((s) => {
+        nextMax[s.subject_id] = s.max_marks || 100;
+        if (row?.scores?.[s.subject_id] !== undefined) {
+          nextScores[s.subject_id] = row.scores[s.subject_id];
+        }
+      });
+      setQuickMaxMarks(nextMax);
+      setQuickScores(nextScores);
+    } catch {
+      setQuickScores({});
+    }
+  };
+
+  const handleSaveQuickStudentMarks = async (submitForApproval) => {
+    const stObj = students.find((s) => String(s.id) === String(quickStudentId));
+    if (!stObj) {
+      notify("Select or search a student by Name or Student ID first.", "error");
+      return;
+    }
+    const cleanScores = {};
+    const subjCols = [];
+    subjects.forEach((s) => {
+      const v = quickScores[s.id];
+      if (v !== "" && v !== undefined && v !== null) {
+        cleanScores[s.id] = Number(v);
+        subjCols.push({ subject_id: s.id, max_marks: Number(quickMaxMarks[s.id] || 100) });
+      }
+    });
+    if (!subjCols.length) {
+      notify("Enter marks for at least one subject.", "error");
+      return;
+    }
+    try {
+      const res = await api.post("/api/staff/marks/bulk-all-subjects", {
+        examination_id: quickExamCfg.examination_id ? Number(quickExamCfg.examination_id) : null,
+        exam_name: quickExamCfg.examination_id ? null : quickExamCfg.exam_name.trim(),
+        exam_type: quickExamCfg.exam_type,
+        class_id: Number(stObj.class_id),
+        exam_date: quickExamCfg.exam_date || null,
+        submit_for_approval: submitForApproval,
+        subjects: subjCols,
+        entries: [{ student_id: stObj.id, scores: cleanScores, remarks: null }],
+      });
+      notify(`${res.data.message} (${stObj.student_name} - ${stObj.student_code})`);
+      await loadAll();
+      await loadResultSummary();
+    } catch (err) {
+      notify(err.response?.data?.detail || "Could not save student marks.", "error");
+    }
+  };
+
   const navItems = [
     { id: "dashboard", label: "Office Overview", icon: LayoutDashboard },
+    { id: "students", label: "Students Directory", icon: Users, badge: students.length },
     { id: "marks", label: "Marks & Result Sheet", icon: FileEdit },
     { id: "papers", label: "Confidential QP PDFs", icon: ShieldCheck, badge: papers.length },
     { id: "fees", label: "Fee Entry & Receipts", icon: IndianRupee },
   ];
+
+  const filteredStudents = students.filter((s) => {
+    const q = studentQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (s.student_name || "").toLowerCase().includes(q) ||
+      (s.student_code || "").toLowerCase().includes(q) ||
+      (s.class_name || "").toLowerCase().includes(q) ||
+      (s.student_phone || "").toLowerCase().includes(q)
+    );
+  });
+  const selectedQuickStudent = students.find((s) => String(s.id) === String(quickStudentId));
 
   const selectedFeeStudent = (feeData.students || []).find((s) => String(s.student_id) === String(feeForm.student_id));
 
@@ -239,13 +341,221 @@ export default function StaffPortal() {
         </div>
       )}
 
+      {/* STUDENTS DIRECTORY */}
+      {tab === "students" && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl p-5 shadow-sm border space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-[#081B4B] text-lg">All Students Directory (Quick Marks &amp; Fee Access)</h3>
+                <p className="text-xs text-slate-500">Search any student by Name or ID (e.g. AK001) and click Enter Marks or Collect Fee.</p>
+              </div>
+              <div className="relative w-full sm:w-72">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  placeholder="Search Student Name, ID, Phone..."
+                  value={studentQuery}
+                  onChange={(e) => setStudentQuery(e.target.value)}
+                  className="w-full rounded-lg border pl-9 pr-3 py-2 text-xs outline-none focus:border-[#081B4B]"
+                />
+              </div>
+            </div>
+            <div className="overflow-x-auto border rounded-xl">
+              <table className="w-full text-xs">
+                <thead className="bg-[#081B4B] text-white">
+                  <tr>
+                    <th className="p-2.5 text-left">Student ID</th>
+                    <th className="p-2.5 text-left">Student Name</th>
+                    <th className="p-2.5 text-left">Class</th>
+                    <th className="p-2.5 text-left">Mobile</th>
+                    <th className="p-2.5 text-right">Quick Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredStudents.map((s) => (
+                    <tr key={s.id} className="border-t hover:bg-blue-50/40">
+                      <td className="p-2.5 font-mono font-bold text-[#081B4B]">{s.student_code}</td>
+                      <td className="p-2.5 font-semibold">{s.student_name}</td>
+                      <td className="p-2.5">{s.class_name}</td>
+                      <td className="p-2.5">{s.student_phone || s.parent_phone || "-"}</td>
+                      <td className="p-2.5 text-right space-x-1.5 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenStudentForMarks(s)}
+                          className="px-3 py-1 rounded-lg bg-[#081B4B] text-white font-semibold"
+                        >
+                          Enter Marks
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const fSt = (feeData.students || []).find((x) => x.student_id === s.id);
+                            setFeeForm((prev) => ({
+                              ...prev,
+                              student_id: String(s.id),
+                              total_fees: fSt ? String(fSt.total_fees) : "",
+                            }));
+                            setTab("fees");
+                          }}
+                          className="px-3 py-1 rounded-lg border border-[#081B4B] text-[#081B4B] font-semibold"
+                        >
+                          Fee Entry
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredStudents.length === 0 && (
+                    <tr><td colSpan={5} className="p-6 text-center text-slate-500">No students match &quot;{studentQuery}&quot;.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* MARKS ENTRY & RESULT SHEET PREPARATION */}
       {tab === "marks" && (
         <div className="space-y-6">
+          {/* DIRECT STUDENT LOOKUP & INDIVIDUAL MARKS CARD ENTRY */}
           <div className="bg-white rounded-2xl p-5 shadow-sm border space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="font-bold text-[#081B4B] text-lg">All-Subjects Marks Entry (Staff Desk)</h3>
+                <h3 className="font-bold text-[#081B4B] text-lg">Quick Marks Entry by Student Name / Student ID</h3>
+                <p className="text-xs text-slate-500">Search or select any student across all classes, choose/enter an Examination, type subject marks, and save immediately.</p>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  placeholder="Filter by Name or ID (e.g. AK001)..."
+                  value={studentQuery}
+                  onChange={(e) => setStudentQuery(e.target.value)}
+                  className="w-full rounded-lg border pl-9 pr-3 py-2"
+                />
+              </div>
+
+              <select
+                value={quickStudentId}
+                onChange={(e) => {
+                  const st = students.find((x) => String(x.id) === String(e.target.value));
+                  handleOpenStudentForMarks(st, quickExamCfg.examination_id);
+                }}
+                className="rounded-lg border px-3 py-2 lg:col-span-2"
+              >
+                <option value="">-- Select Student ({filteredStudents.length} available) --</option>
+                {filteredStudents.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.student_code} — {s.student_name} ({s.class_name})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={quickExamCfg.examination_id}
+                onChange={(e) => {
+                  const eid = e.target.value;
+                  setQuickExamCfg({ ...quickExamCfg, examination_id: eid });
+                  if (selectedQuickStudent) handleOpenStudentForMarks(selectedQuickStudent, eid);
+                }}
+                className="rounded-lg border px-3 py-2"
+              >
+                <option value="">+ New Exam / Re-Exam</option>
+                {exams
+                  .filter((ex) => !selectedQuickStudent || String(ex.class_id) === String(selectedQuickStudent.class_id))
+                  .map((ex) => <option key={ex.id} value={ex.id}>{ex.name} ({ex.status})</option>)}
+              </select>
+
+              {!quickExamCfg.examination_id && (
+                <>
+                  <input
+                    placeholder="New Exam Name (e.g. Unit Test 2)"
+                    value={quickExamCfg.exam_name}
+                    onChange={(e) => setQuickExamCfg({ ...quickExamCfg, exam_name: e.target.value })}
+                    className="rounded-lg border px-3 py-2"
+                  />
+                  <select
+                    value={quickExamCfg.exam_type}
+                    onChange={(e) => setQuickExamCfg({ ...quickExamCfg, exam_type: e.target.value })}
+                    className="rounded-lg border px-3 py-2"
+                  >
+                    <option value="UNIT_TEST">Unit Test</option>
+                    <option value="MID_TERM">Mid Term</option>
+                    <option value="FINAL">Final Examination</option>
+                    <option value="RE_EXAMINATION">Re-Examination</option>
+                  </select>
+                  <input
+                    type="date"
+                    value={quickExamCfg.exam_date}
+                    onChange={(e) => setQuickExamCfg({ ...quickExamCfg, exam_date: e.target.value })}
+                    className="rounded-lg border px-3 py-2"
+                  />
+                </>
+              )}
+            </div>
+
+            {selectedQuickStudent ? (
+              <div className="space-y-3 pt-2 border-t">
+                <div className="text-xs font-bold text-[#081B4B]">
+                  Entering Marks for: {selectedQuickStudent.student_name} ({selectedQuickStudent.student_code}) • {selectedQuickStudent.class_name}
+                </div>
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                  {subjects.map((sub) => (
+                    <div key={sub.id} className="p-2.5 rounded-xl bg-slate-50 border flex items-center justify-between gap-2">
+                      <span className="font-bold text-slate-800">{sub.name} ({sub.code})</span>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="number"
+                          min="0"
+                          max={quickMaxMarks[sub.id] || 100}
+                          step="0.5"
+                          placeholder="Marks"
+                          value={quickScores[sub.id] ?? ""}
+                          onChange={(e) => setQuickScores({ ...quickScores, [sub.id]: e.target.value })}
+                          className="w-16 rounded border px-2 py-1 text-center font-bold bg-white"
+                        />
+                        <span className="text-slate-400">/</span>
+                        <input
+                          type="number"
+                          min="1"
+                          value={quickMaxMarks[sub.id] ?? 100}
+                          onChange={(e) => setQuickMaxMarks({ ...quickMaxMarks, [sub.id]: e.target.value })}
+                          className="w-14 rounded border px-1.5 py-1 text-center bg-white"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={() => handleSaveQuickStudentMarks(false)}
+                    className="px-4 py-2 rounded-xl border border-[#081B4B] text-[#081B4B] text-xs font-bold"
+                  >
+                    Save Student Draft Marks
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSaveQuickStudentMarks(true)}
+                    className="px-5 py-2 rounded-xl bg-[#081B4B] hover:bg-blue-800 text-white text-xs font-bold"
+                  >
+                    Save &amp; Submit Student Marks for Admin Approval
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-[#081B4B]">
+                Select any student from the dropdown above (or use the Class All-Subjects Matrix below) to enter marks.
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white rounded-2xl p-5 shadow-sm border space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-[#081B4B] text-lg">Class All-Subjects Marks Entry (Bulk Matrix)</h3>
                 <p className="text-xs text-slate-500">Select Class and existing Examination (or create a new Exam/Re-Exam), enter subject scores, and save.</p>
               </div>
             </div>
@@ -257,7 +567,7 @@ export default function StaffPortal() {
                 className="rounded-lg border px-3 py-2"
               >
                 <option value="">Select Class</option>
-                {classes.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.section})</option>)}
+                {classes.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.section}) — {c.student_count ?? 0} students</option>)}
               </select>
 
               <select
@@ -330,7 +640,7 @@ export default function StaffPortal() {
               </div>
             )}
 
-            {matrixRows.length > 0 && (
+            {matrixRows.length > 0 ? (
               <div className="overflow-x-auto border rounded-xl">
                 <table className="w-full text-xs">
                   <thead className="bg-[#081B4B] text-white">
@@ -369,6 +679,10 @@ export default function StaffPortal() {
                     ))}
                   </tbody>
                 </table>
+              </div>
+            ) : (
+              <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                No active students found in this class. Select another class with enrolled students (student counts shown in the dropdown), or use the <strong>Quick Marks Entry by Student Name / Student ID</strong> card right above.
               </div>
             )}
 
