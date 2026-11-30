@@ -660,6 +660,7 @@ class RevaluationRequest(Base):
     reviewer_remarks = Column(Text, nullable=True)
     reviewed_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     reviewed_at = Column(DateTime, nullable=True)
+    scanned_copy_path = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     student = relationship("Student")

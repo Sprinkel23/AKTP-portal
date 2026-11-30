@@ -147,6 +147,7 @@ def serialize_revaluation_request(r) -> dict:
         "reviewer_remarks": r.reviewer_remarks,
         "reviewed_by_name": r.reviewed_by.full_name if r.reviewed_by else None,
         "reviewed_at": r.reviewed_at.isoformat() if r.reviewed_at else None,
+        "scanned_copy_path": getattr(r, "scanned_copy_path", None),
         "created_at": r.created_at.isoformat() if r.created_at else None,
     }
 
@@ -171,8 +172,8 @@ def create_revaluation_request_record(
         raise HTTPException(status_code=404, detail="Examination not found.")
 
     rtype = (request_type or "REVALUATION").strip().upper().replace("-", "_").replace(" ", "_")
-    if rtype not in {"REVALUATION", "RE_ENTRY"}:
-        raise HTTPException(status_code=400, detail="Request type must be REVALUATION or RE_ENTRY.")
+    if rtype not in {"REVALUATION", "RE_TOTALLING", "RE_ENTRY", "SCANNED_COPY"}:
+        raise HTTPException(status_code=400, detail="Request type must be REVALUATION, RE_TOTALLING, RE_ENTRY, or SCANNED_COPY.")
 
     resolved_subj_id = subject_id
     if not resolved_subj_id and subject_name:
@@ -573,3 +574,83 @@ def dispatch_official_circular_notifications(
         entity_id=str(ann.id),
     )
     return dispatches
+
+
+def save_revaluation_scanned_script(
+    db: Session,
+    *,
+    req_id: int,
+    raw_bytes: bytes,
+    filename: str,
+    uploader_user,
+    request=None,
+) -> dict:
+    """Attach a scanned answer script copy (PDF or image) to a revaluation / re-totalling / scanned-copy request."""
+    import base64
+    from datetime import datetime
+    from pathlib import Path
+    from fastapi import HTTPException
+    from app.models import RevaluationRequest
+    from app.security import log_audit
+    from app.services.notifications import build_direct_links, send_notification
+
+    req_row = db.query(RevaluationRequest).filter(RevaluationRequest.id == req_id).first()
+    if not req_row:
+        raise HTTPException(status_code=404, detail="Revaluation / Scanned Copy request not found.")
+    ext = Path(filename or "script.pdf").suffix.lower() or ".pdf"
+    if ext not in {".pdf", ".png", ".jpg", ".jpeg", ".webp"}:
+        raise HTTPException(status_code=400, detail="Unsupported file format. Upload PDF, PNG, JPG, or WEBP.")
+    if not raw_bytes or len(raw_bytes) > 4 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Scanned answer script size must be under 4 MB.")
+    if ext == ".pdf":
+        mime = "application/pdf"
+    elif ext in {".jpg", ".jpeg"}:
+        mime = "image/jpeg"
+    else:
+        mime = f"image/{ext.lstrip('.')}"
+
+    data_url = f"data:{mime};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
+    req_row.scanned_copy_path = data_url
+    if req_row.request_type == "SCANNED_COPY" and req_row.status == "PENDING":
+        req_row.status = "APPROVED"
+        req_row.reviewed_by_user_id = uploader_user.id
+        req_row.reviewed_at = datetime.utcnow()
+        req_row.reviewer_remarks = req_row.reviewer_remarks or "Scanned copy of answer script uploaded to Student Portal."
+
+    st = req_row.student
+    dispatches = []
+    if st:
+        msg = (
+            f"AK TUITION - SCANNED ANSWER SCRIPT READY\n"
+            f"Student: {st.student_name} ({st.student_code})\n"
+            f"Exam: {req_row.examination.name if req_row.examination else ''} | {req_row.subject.name if req_row.subject else 'Subject'}\n"
+            f"Your scanned answer script copy has been uploaded. View/Download it in Student Portal -> Re-Entry / Revaluation."
+        )
+        seen = set()
+        ts = int(datetime.utcnow().timestamp())
+        for raw_p in (st.student_phone, st.parent_phone):
+            clean_p = (raw_p or "").strip()
+            tail = "".join(c for c in clean_p if c.isdigit())[-10:]
+            if not clean_p or not tail or tail in seen:
+                continue
+            seen.add(tail)
+            send_notification(
+                db,
+                recipient_phone=clean_p,
+                channel="WHATSAPP",
+                notification_type="SCANNED_SCRIPT_UPLOADED",
+                message=msg,
+                dedup_key=f"SCAN_{req_row.id}_{tail}_{ts}",
+                recipient_user_id=st.user_id,
+                student_id=st.id,
+            )
+            dispatches.append({"phone": clean_p, **build_direct_links(clean_p, msg)})
+
+    log_audit(db, uploader_user.id, "UPLOAD_SCANNED_SCRIPT", "revaluation", str(req_row.id), {"ext": ext}, request)
+    db.commit()
+    db.refresh(req_row)
+    return {
+        "item": serialize_revaluation_request(req_row),
+        "dispatches": dispatches,
+        "message": f"Scanned Answer Script Copy attached for request #{req_row.id}!",
+    }

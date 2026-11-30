@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
 import MarksCardModal from "../components/MarksCardModal";
-import api, { downloadAuthorizedFile, resolveAssetUrl } from "../api/client";
+import api, { downloadAuthorizedFile, openAssetViewer, resolveAssetUrl } from "../api/client";
 
 export default function StudentPortal() {
   const [tab, setTab] = useState("dashboard");
@@ -119,7 +119,7 @@ export default function StudentPortal() {
     { id: "tests", label: "Practice Tests", icon: Laptop },
     { id: "results", label: "Published Results", icon: Award },
     { id: "certificates", label: "My Certificates", icon: Award, badge: certificates.length },
-    { id: "revaluations", label: "Re-Entry / Revaluation", icon: RefreshCw, badge: revals.length },
+    { id: "revaluations", label: "Re-Totalling / Scanned Copy", icon: RefreshCw, badge: revals.length },
     { id: "attendance", label: "Attendance & Absent Dates", icon: ClipboardCheck },
   ];
 
@@ -434,7 +434,7 @@ export default function StudentPortal() {
                       setRevalForm({
                         examination_id: String(res.examination_id),
                         subject_id: res.subjects?.[0]?.subject_id ? String(res.subjects[0].subject_id) : "",
-                        request_type: "REVALUATION",
+                        request_type: "RE_TOTALLING",
                         expected_marks: "",
                         reason: "",
                       });
@@ -442,9 +442,36 @@ export default function StudentPortal() {
                     }}
                     className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-500 text-amber-800 bg-amber-50 text-xs font-bold"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" /> Re-Entry / Revaluation
+                    <RefreshCw className="w-3.5 h-3.5" /> Re-Totalling / Revaluation / Scanned Copy
                   </button>
                 </div>
+                {revals.filter((rv) => Number(rv.examination_id) === Number(res.examination_id)).map((rv) => (
+                  <div key={rv.id} className={`w-full mt-2 p-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
+                    rv.status === "APPROVED"
+                      ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                      : rv.status === "REJECTED"
+                      ? "bg-red-50 border-red-200 text-red-800"
+                      : "bg-amber-50 border-amber-300 text-amber-900"
+                  }`}>
+                    <div>
+                      <strong>{rv.subject_name} • {rv.request_type.replace(/_/g, " ")}:</strong>{" "}
+                      {rv.status === "PENDING"
+                        ? "Under Review — Re-Totalling / Revaluation result coming soon. We will notify you once updated!"
+                        : rv.status === "APPROVED"
+                        ? `Updated Result Published${rv.updated_marks != null ? ` (${rv.updated_marks} Marks)` : ""}!${rv.reviewer_remarks ? ` Note: ${rv.reviewer_remarks}` : ""}`
+                        : `Reviewed (${rv.reviewer_remarks || "No change"})`}
+                    </div>
+                    {rv.scanned_copy_path && (
+                      <button
+                        type="button"
+                        onClick={() => openAssetViewer(rv.scanned_copy_path, `Scanned_Answer_Script_${rv.subject_name}_${rv.id}`)}
+                        className="px-3 py-1 rounded-lg bg-[#0A2463] text-white font-bold"
+                      >
+                        View Scanned Answer Script
+                      </button>
+                    )}
+                  </div>
+                ))}
               </div>
             ))
           )}
@@ -528,8 +555,8 @@ export default function StudentPortal() {
             className="bg-white rounded-2xl p-5 shadow-sm border space-y-4"
           >
             <div>
-              <h3 className="font-bold text-navy-900 text-lg">Raise Marks Re-Entry / Revaluation Request</h3>
-              <p className="text-xs text-slate-500">Request answer script revaluation or marks re-entry / re-totalling for any published examination.</p>
+              <h3 className="font-bold text-navy-900 text-lg">Re-Totalling, Revaluation, Marks Re-Entry &amp; Scanned Answer Script</h3>
+              <p className="text-xs text-slate-500">Apply for Paper Revaluation, Re-Totalling, Marks Re-Entry, or Scanned Copy of Answer Script. Once submitted, your updated result notice (<strong>Result coming soon — will notify</strong>) appears live below and updates as soon as reviewed.</p>
             </div>
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
               <select
@@ -570,7 +597,9 @@ export default function StudentPortal() {
                 className="rounded-lg border px-3 py-2"
               >
                 <option value="REVALUATION">Paper Revaluation</option>
-                <option value="RE_ENTRY">Marks Re-Entry / Re-Totalling</option>
+                <option value="RE_TOTALLING">Re-Totalling / Marks Counting</option>
+                <option value="RE_ENTRY">Marks Re-Entry Correction</option>
+                <option value="SCANNED_COPY">Scanned Copy of Answer Script</option>
               </select>
 
               <input
@@ -597,16 +626,22 @@ export default function StudentPortal() {
             </button>
           </form>
 
+          {revals.some((r) => r.status === "PENDING") && (
+            <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 text-xs text-amber-950 font-semibold">
+              Re-Totalling / Revaluation / Scanned Copy Updates: Your submitted request is being checked — <strong>Revaluation Result Coming Soon (we will notify you via WhatsApp / SMS once updated!)</strong>.
+            </div>
+          )}
+
           <div className="bg-white rounded-2xl p-5 shadow-sm border overflow-x-auto">
-            <h3 className="font-bold text-navy-900 text-base mb-3">My Revaluation &amp; Re-Entry History</h3>
+            <h3 className="font-bold text-navy-900 text-base mb-3">My Re-Totalling, Revaluation &amp; Scanned Copy Status</h3>
             <table className="w-full text-xs">
               <thead className="bg-navy-900 text-white">
                 <tr>
                   <th className="p-2.5 text-left">Exam &amp; Subject</th>
                   <th className="p-2.5 text-center">Type</th>
                   <th className="p-2.5 text-center">Current / Expected</th>
-                  <th className="p-2.5 text-left">Reason &amp; Remarks</th>
-                  <th className="p-2.5 text-center">Status / Updated Marks</th>
+                  <th className="p-2.5 text-left">Reason &amp; Scanned Script</th>
+                  <th className="p-2.5 text-center">Result / Notification Status</th>
                 </tr>
               </thead>
               <tbody>
@@ -616,17 +651,28 @@ export default function StudentPortal() {
                       <div className="font-bold text-navy-900">{rv.exam_name}</div>
                       <div className="text-slate-600">{rv.subject_name}</div>
                     </td>
-                    <td className="p-2.5 text-center font-semibold">{rv.request_type.replace("_", " ")}</td>
+                    <td className="p-2.5 text-center font-semibold">{rv.request_type.replace(/_/g, " ")}</td>
                     <td className="p-2.5 text-center">{rv.current_marks ?? "-"} / {rv.expected_marks ?? "-"}</td>
-                    <td className="p-2.5">
+                    <td className="p-2.5 space-y-1">
                       <div>{rv.reason}</div>
-                      {rv.reviewer_remarks && <div className="text-emerald-700 font-semibold mt-0.5">Reviewer: {rv.reviewer_remarks}</div>}
+                      {rv.reviewer_remarks && <div className="text-emerald-700 font-semibold">Reviewer: {rv.reviewer_remarks}</div>}
+                      {rv.scanned_copy_path && (
+                        <button
+                          type="button"
+                          onClick={() => openAssetViewer(rv.scanned_copy_path, `Scanned_Script_${rv.subject_name}_${rv.id}`)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-navy-900 text-white font-bold text-[11px]"
+                        >
+                          <Download className="w-3 h-3" /> View / Download Scanned Script
+                        </button>
+                      )}
                     </td>
                     <td className="p-2.5 text-center">
                       <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
                         rv.status === "APPROVED" ? "bg-emerald-100 text-emerald-800" : rv.status === "REJECTED" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"
                       }`}>
-                        {rv.status}{rv.updated_marks != null ? ` • Updated: ${rv.updated_marks}` : ""}
+                        {rv.status === "PENDING"
+                          ? "RESULT COMING SOON • WILL NOTIFY"
+                          : `${rv.status}${rv.updated_marks != null ? ` • Updated: ${rv.updated_marks}` : ""}`}
                       </span>
                     </td>
                   </tr>

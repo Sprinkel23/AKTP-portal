@@ -44,7 +44,7 @@ import {
 import PortalLayout from "../components/PortalLayout";
 import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
 import QuestionPaperPreviewModal from "../components/QuestionPaperPreviewModal";
-import api, { downloadAuthorizedFile, resolveAssetUrl } from "../api/client";
+import api, { downloadAuthorizedFile, openAuthorizedPdf, resolveAssetUrl } from "../api/client";
 
 const REPORT_LIST = [
   { id: "overall_students", label: "1. Overall Student Report" },
@@ -400,10 +400,17 @@ export default function AdminPortal() {
       Object.entries(reportFilters).forEach(([k, v]) => {
         if (v) params.append(k, v);
       });
-      await downloadAuthorizedFile(
-        `/api/admin/reports/${reportId}?${params.toString()}`,
-        `AKTP_${reportId}.${format}`
-      );
+      if (format === "pdf") {
+        await openAuthorizedPdf(
+          `/api/admin/reports/${reportId}?${params.toString()}`,
+          `AKTP_${reportId}.pdf`
+        );
+      } else {
+        await downloadAuthorizedFile(
+          `/api/admin/reports/${reportId}?${params.toString()}`,
+          `AKTP_${reportId}.${format}`
+        );
+      }
     } catch (err) {
       notify(err.response?.data?.detail || "Could not generate report. Check required filters.", "error");
     }
@@ -1069,10 +1076,10 @@ export default function AdminPortal() {
                   </button>
                   <button
                     type="button"
-                    onClick={() => downloadAuthorizedFile(`/api/admin/question-papers/${p.id}/pdf`, `AK_ADMIN_CONFIDENTIAL_QP_${p.id}.pdf`)}
+                    onClick={() => openAuthorizedPdf(`/api/admin/question-papers/${p.id}/pdf`, `AK_ADMIN_CONFIDENTIAL_QP_${p.id}.pdf`)}
                     className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white text-xs font-bold"
                   >
-                    <Download className="w-4 h-4" /> Preview / Save PDF
+                    <Download className="w-4 h-4" /> Open / Save PDF
                   </button>
                   <button
                     type="button"
@@ -1101,7 +1108,7 @@ export default function AdminPortal() {
             paper={previewQp}
             onClose={() => setPreviewQp(null)}
             onCopied={(msg) => notify(msg)}
-            onDownloadPdf={() => downloadAuthorizedFile(`/api/admin/question-papers/${previewQp.id}/pdf`, `AK_ADMIN_CONFIDENTIAL_QP_${previewQp.id}.pdf`)}
+            onDownloadPdf={() => openAuthorizedPdf(`/api/admin/question-papers/${previewQp.id}/pdf`, `AK_ADMIN_CONFIDENTIAL_QP_${previewQp.id}.pdf`)}
           />
         </div>
       )}
@@ -1356,7 +1363,7 @@ export default function AdminPortal() {
                     <td className="p-3 text-center">{p.payment_mode}</td>
                     <td className="p-3 text-right space-x-2 whitespace-nowrap">
                       <button
-                        onClick={() => downloadAuthorizedFile(`/api/admin/payments/${p.id}/receipt-pdf`, `AK_Receipt_${p.student_code}_${p.id}.pdf`)}
+                        onClick={() => openAuthorizedPdf(`/api/admin/payments/${p.id}/receipt-pdf`, `AK_Receipt_${p.student_code}_${p.id}.pdf`)}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-navy-900 text-white font-bold"
                       >
                         <Download className="w-3.5 h-3.5" /> Receipt PDF
@@ -1394,10 +1401,10 @@ export default function AdminPortal() {
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={() => downloadAuthorizedFile(`/api/admin/salaries/${lastSalaryResult.id}/slip-pdf`, `AK_SalarySlip_${lastSalaryResult.id}.pdf`)}
+                  onClick={() => openAuthorizedPdf(`/api/admin/salaries/${lastSalaryResult.id}/slip-pdf`, `AK_SalarySlip_${lastSalaryResult.id}.pdf`)}
                   className="inline-flex items-center gap-1 px-3 py-1.5 rounded bg-navy-900 text-white font-bold"
                 >
-                  <Download className="w-3.5 h-3.5" /> Download Salary Slip PDF
+                  <Download className="w-3.5 h-3.5" /> Open Salary Slip PDF
                 </button>
                 {lastSalaryResult.upi_pay_url && (
                   <a href={lastSalaryResult.upi_pay_url} className="inline-flex items-center px-3 py-1.5 rounded bg-amber-600 text-white font-bold">
@@ -1620,7 +1627,7 @@ export default function AdminPortal() {
                         <>
                           <button
                             type="button"
-                            onClick={() => downloadAuthorizedFile(`/api/admin/salaries/${p.id}/slip-pdf`, `AK_SalarySlip_${p.id}.pdf`)}
+                            onClick={() => openAuthorizedPdf(`/api/admin/salaries/${p.id}/slip-pdf`, `AK_SalarySlip_${p.id}.pdf`)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-navy-900 text-white font-bold"
                           >
                             <Download className="w-3.5 h-3.5" /> Slip PDF
@@ -1710,7 +1717,7 @@ export default function AdminPortal() {
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <button
-                      onClick={() => downloadAuthorizedFile(`/api/admin/examinations/${ex.id}/timetable-pdf`, `AK_Timetable_${ex.id}.pdf`)}
+                      onClick={() => openAuthorizedPdf(`/api/admin/examinations/${ex.id}/timetable-pdf`, `AK_Timetable_${ex.id}.pdf`)}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 text-white text-xs font-semibold"
                     >
                       <Download className="w-3.5 h-3.5" /> Timetable PDF
@@ -2096,10 +2103,10 @@ export default function AdminPortal() {
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => downloadAuthorizedFile(`/api/admin/certificates/${c.id}/pdf`, `AK_Certificate_${c.certificate_code}.pdf`)}
+                          onClick={() => openAuthorizedPdf(`/api/admin/certificates/${c.id}/pdf`, `AK_Certificate_${c.certificate_code}.pdf`)}
                           className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 text-white font-bold"
                         >
-                          <Download className="w-3.5 h-3.5" /> View / Download PDF
+                          <Download className="w-3.5 h-3.5" /> View / Open PDF
                         </button>
                         {c.status === "PUBLISHED" && (
                           <a
@@ -2382,14 +2389,13 @@ export default function AdminPortal() {
                 </div>
                 <div className="flex flex-wrap gap-2 pt-2 border-t text-xs">
                   {a.pdf_url && (
-                    <a
-                      href={resolveAssetUrl(a.pdf_url)}
-                      target="_blank"
-                      rel="noreferrer"
+                    <button
+                      type="button"
+                      onClick={() => openAuthorizedPdf(a.pdf_url, `AK_Official_Circular_${a.id}.pdf`)}
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 text-white font-bold"
                     >
-                      <Download className="w-3.5 h-3.5" /> Official Circular PDF
-                    </a>
+                      <Download className="w-3.5 h-3.5" /> View Official Circular PDF
+                    </button>
                   )}
                   <button
                     type="button"

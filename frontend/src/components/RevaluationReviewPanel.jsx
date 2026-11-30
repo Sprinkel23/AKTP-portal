@@ -1,10 +1,11 @@
 import React, { useState } from "react";
-import { RefreshCw, Check, X } from "lucide-react";
-import api from "../api/client";
+import { RefreshCw, Check, X, Upload, FileText } from "lucide-react";
+import api, { openAssetViewer } from "../api/client";
 
 export default function RevaluationReviewPanel({ revals, apiPrefix, onReviewed, notify }) {
   const [editMap, setEditMap] = useState({});
   const [busyId, setBusyId] = useState(null);
+  const [uploadingId, setUploadingId] = useState(null);
 
   const getDraft = (rv) =>
     editMap[rv.id] || {
@@ -34,6 +35,22 @@ export default function RevaluationReviewPanel({ revals, apiPrefix, onReviewed, 
     }
   };
 
+  const handleUploadScript = async (rv, file) => {
+    if (!file) return;
+    setUploadingId(rv.id);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await api.post(`${apiPrefix}/revaluations/${rv.id}/upload-script`, fd);
+      notify(res.data.message);
+      if (onReviewed) await onReviewed();
+    } catch (err) {
+      notify(err.response?.data?.detail || "Could not upload scanned answer script.", "error");
+    } finally {
+      setUploadingId(null);
+    }
+  };
+
   const pendingCount = (revals || []).filter((r) => r.status === "PENDING").length;
 
   return (
@@ -43,10 +60,10 @@ export default function RevaluationReviewPanel({ revals, apiPrefix, onReviewed, 
           <RefreshCw className="w-5 h-5 text-[#081B4B]" />
           <div>
             <h3 className="font-bold text-[#081B4B] text-base sm:text-lg">
-              Student Marks Re-Entry &amp; Revaluation Requests ({pendingCount} Pending)
+              Student Revaluation, Re-Totalling, Re-Entry &amp; Scanned Answer Script Requests ({pendingCount} Pending)
             </h3>
             <p className="text-xs text-slate-500">
-              Review student requests, enter updated marks (automatically republishes Marks Card &amp; alerts student), or reject.
+              Review student requests, attach Scanned Copy of Answer Script (PDF/Image), or update marks (automatically republishes Marks Card &amp; notifies student).
             </p>
           </div>
         </div>
@@ -54,7 +71,7 @@ export default function RevaluationReviewPanel({ revals, apiPrefix, onReviewed, 
 
       {(!revals || revals.length === 0) ? (
         <div className="p-6 text-center text-xs text-slate-500 border rounded-xl bg-slate-50">
-          No student re-entry or revaluation requests raised yet.
+          No student revaluation, re-totalling, or scanned answer script requests raised yet.
         </div>
       ) : (
         <div className="overflow-x-auto border rounded-xl">
@@ -63,9 +80,9 @@ export default function RevaluationReviewPanel({ revals, apiPrefix, onReviewed, 
               <tr>
                 <th className="p-2.5 text-left">Student</th>
                 <th className="p-2.5 text-left">Exam &amp; Subject</th>
-                <th className="p-2.5 text-center">Type</th>
+                <th className="p-2.5 text-center">Request Type</th>
                 <th className="p-2.5 text-center">Current / Expected</th>
-                <th className="p-2.5 text-left">Reason</th>
+                <th className="p-2.5 text-left">Reason &amp; Scanned Script</th>
                 <th className="p-2.5 text-left">Review &amp; Updated Marks</th>
               </tr>
             </thead>
@@ -82,12 +99,29 @@ export default function RevaluationReviewPanel({ revals, apiPrefix, onReviewed, 
                       <div className="font-semibold">{rv.exam_name}</div>
                       <div className="text-slate-600">{rv.subject_name}</div>
                     </td>
-                    <td className="p-2.5 text-center font-bold">{rv.request_type.replace("_", " ")}</td>
+                    <td className="p-2.5 text-center font-bold">{rv.request_type.replace(/_/g, " ")}</td>
                     <td className="p-2.5 text-center">
                       <div>Cur: <strong>{rv.current_marks ?? "-"}</strong>{rv.max_marks ? ` / ${rv.max_marks}` : ""}</div>
                       <div className="text-slate-500">Exp: {rv.expected_marks ?? "-"}</div>
                     </td>
-                    <td className="p-2.5 max-w-[220px]">{rv.reason}</td>
+                    <td className="p-2.5 max-w-[240px] space-y-1.5">
+                      <div>{rv.reason}</div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <label className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-50 text-royal-700 hover:bg-blue-100 font-bold cursor-pointer">
+                          <Upload className="w-3 h-3" /> {uploadingId === rv.id ? "Uploading..." : rv.scanned_copy_path ? "Replace Script" : "Upload Scanned Script"}
+                          <input type="file" accept=".pdf,image/*" className="hidden" onChange={(e) => handleUploadScript(rv, e.target.files?.[0])} />
+                        </label>
+                        {rv.scanned_copy_path && (
+                          <button
+                            type="button"
+                            onClick={() => openAssetViewer(rv.scanned_copy_path, `Scanned_Script_${rv.student_code}_${rv.id}`)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-emerald-600 text-white font-bold"
+                          >
+                            <FileText className="w-3 h-3" /> View Script
+                          </button>
+                        )}
+                      </div>
+                    </td>
                     <td className="p-2.5">
                       {rv.status === "PENDING" ? (
                         <div className="flex flex-wrap items-center gap-1.5">

@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -67,6 +67,7 @@ from app.services.helpers import (
     list_revaluations_serialized,
     next_certificate_code,
     process_revaluation_review,
+    save_revaluation_scanned_script,
     serialize_certificate,
 )
 from app.services.notifications import (
@@ -2176,6 +2177,25 @@ def evaluate_test_attempt(
 @router.get("/revaluations")
 def teacher_list_revaluations(db: Session = Depends(get_db)):
     return list_revaluations_serialized(db)
+
+
+@router.post("/revaluations/{req_id}/upload-script")
+async def teacher_upload_scanned_script(
+    req_id: int,
+    file: UploadFile = File(...),
+    request: Request = None,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    raw = await file.read()
+    return save_revaluation_scanned_script(
+        db,
+        req_id=req_id,
+        raw_bytes=raw,
+        filename=file.filename or "script.pdf",
+        uploader_user=current_user,
+        request=request,
+    )
 
 
 @router.post("/revaluations/{req_id}/review")

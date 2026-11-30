@@ -1,5 +1,5 @@
-import React, { useState } from "react";
-import { LogOut, Menu, X, KeyRound } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { LogOut, Menu, X, KeyRound, Download, ExternalLink } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import api from "../api/client";
@@ -12,6 +12,31 @@ export default function PortalLayout({ title, subtitle, navItems, activeTab, onS
   const [pwdForm, setPwdForm] = useState({ current_password: "", new_password: "", confirm_password: "" });
   const [pwdMsg, setPwdMsg] = useState("");
   const [pwdErr, setPwdErr] = useState("");
+  const [pdfViewer, setPdfViewer] = useState(null);
+
+  useEffect(() => {
+    const handler = (ev) => {
+      setPdfViewer((prev) => {
+        if (prev?.blobUrl?.startsWith("blob:")) {
+          try {
+            window.URL.revokeObjectURL(prev.blobUrl);
+          } catch {}
+        }
+        return ev.detail || null;
+      });
+    };
+    window.addEventListener("aktp-open-pdf", handler);
+    return () => window.removeEventListener("aktp-open-pdf", handler);
+  }, []);
+
+  const closePdfViewer = () => {
+    if (pdfViewer?.blobUrl?.startsWith("blob:")) {
+      try {
+        window.URL.revokeObjectURL(pdfViewer.blobUrl);
+      } catch {}
+    }
+    setPdfViewer(null);
+  };
 
   const handleLogout = () => {
     logout();
@@ -210,6 +235,49 @@ export default function PortalLayout({ title, subtitle, navItems, activeTab, onS
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Global In-App PDF / Scanned Script Viewer Modal */}
+      {pdfViewer && (
+        <div className="fixed inset-0 z-50 bg-slate-900/75 flex items-center justify-center p-3 sm:p-5">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[90vh] flex flex-col overflow-hidden border border-slate-300">
+            <div className="bg-[#081B4B] text-white px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="font-bold text-sm truncate max-w-md">{pdfViewer.title || "AK Tuition PDF Preview"}</div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={pdfViewer.blobUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#D4AF37] text-[#081B4B] text-xs font-bold"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" /> Open in New Tab
+                </a>
+                <a
+                  href={pdfViewer.blobUrl}
+                  download={pdfViewer.filename || "AK_Document.pdf"}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download
+                </a>
+                <button
+                  type="button"
+                  onClick={closePdfViewer}
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20"
+                  title="Close PDF Viewer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+            <div className="flex-1 bg-slate-100 overflow-auto flex items-center justify-center">
+              {pdfViewer.isImage ? (
+                <img src={pdfViewer.blobUrl} alt={pdfViewer.title} className="max-w-full max-h-full object-contain p-4" />
+              ) : (
+                <iframe src={pdfViewer.blobUrl} title={pdfViewer.title} className="w-full h-full border-0 bg-white" />
+              )}
+            </div>
           </div>
         </div>
       )}

@@ -29,6 +29,7 @@ async def lifespan(app: FastAPI):
             "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS image_path TEXT",
             "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS reference_number VARCHAR(64)",
             "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS is_official_circular BOOLEAN NOT NULL DEFAULT TRUE",
+            "ALTER TABLE revaluation_requests ADD COLUMN IF NOT EXISTS scanned_copy_path TEXT",
             "ALTER TABLE institution_settings ADD COLUMN IF NOT EXISTS whatsapp_webhook_url VARCHAR(512)",
             "ALTER TABLE institution_settings ADD COLUMN IF NOT EXISTS whatsapp_group_id VARCHAR(160)",
             "ALTER TABLE institution_settings ADD COLUMN IF NOT EXISTS sms_webhook_url VARCHAR(512)",

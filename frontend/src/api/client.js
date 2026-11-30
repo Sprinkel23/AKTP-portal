@@ -35,7 +35,8 @@ export function resolveAssetUrl(path) {
 
 export async function downloadAuthorizedFile(url, filename) {
   const response = await api.get(url, { responseType: "blob" });
-  const blobUrl = window.URL.createObjectURL(new Blob([response.data]));
+  const mime = response.headers?.["content-type"] || (filename.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream");
+  const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: mime }));
   const link = document.createElement("a");
   link.href = blobUrl;
   link.setAttribute("download", filename);
@@ -43,6 +44,19 @@ export async function downloadAuthorizedFile(url, filename) {
   link.click();
   link.remove();
   window.URL.revokeObjectURL(blobUrl);
+}
+
+export async function openAuthorizedPdf(url, filename = "AK_Document.pdf") {
+  const response = await api.get(url, { responseType: "blob" });
+  const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: "application/pdf" }));
+  window.dispatchEvent(new CustomEvent("aktp-open-pdf", { detail: { blobUrl, filename, title: filename, isImage: false } }));
+}
+
+export function openAssetViewer(dataOrUrl, filename = "AK_Document") {
+  const resolved = resolveAssetUrl(dataOrUrl);
+  const lower = resolved.toLowerCase();
+  const isImage = lower.startsWith("data:image/") || /\.(png|jpe?g|webp|gif)(\?|$)/.test(lower);
+  window.dispatchEvent(new CustomEvent("aktp-open-pdf", { detail: { blobUrl: resolved, filename, title: filename, isImage } }));
 }
 
 export default api;

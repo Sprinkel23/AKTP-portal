@@ -86,6 +86,7 @@ from app.services.helpers import (
     list_revaluations_serialized,
     next_circular_reference,
     process_revaluation_review,
+    save_revaluation_scanned_script,
     serialize_certificate,
 )
 from app.services.notifications import (
@@ -2987,13 +2988,32 @@ def admin_download_confidential_question_paper_pdf(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="AK_ADMIN_CONFIDENTIAL_QP_{qp.id}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="AK_ADMIN_CONFIDENTIAL_QP_{qp.id}.pdf"'},
     )
 
 
 @router.get("/revaluations")
 def admin_list_revaluations(db: Session = Depends(get_db)):
     return list_revaluations_serialized(db)
+
+
+@router.post("/revaluations/{req_id}/upload-script")
+async def admin_upload_scanned_script(
+    req_id: int,
+    file: UploadFile = File(...),
+    request: Request = None,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    raw = await file.read()
+    return save_revaluation_scanned_script(
+        db,
+        req_id=req_id,
+        raw_bytes=raw,
+        filename=file.filename or "script.pdf",
+        uploader_user=current_user,
+        request=request,
+    )
 
 
 @router.post("/revaluations/{req_id}/review")
@@ -3051,7 +3071,7 @@ def admin_download_certificate_pdf(cert_id: int, db: Session = Depends(get_db)):
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="AK_Certificate_{cert.certificate_code}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="AK_Certificate_{cert.certificate_code}.pdf"'},
     )
 
 

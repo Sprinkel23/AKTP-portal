@@ -475,7 +475,7 @@ def public_download_official_circular_pdf(ann_id: int, db: Session = Depends(get
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="AK_Official_Circular_{safe_ref}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="AK_Official_Circular_{safe_ref}.pdf"'},
     )
 
 
@@ -492,7 +492,7 @@ def public_download_certificate_pdf(token: str = Query(...), db: Session = Depen
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="AK_Certificate_{cert.certificate_code}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="AK_Certificate_{cert.certificate_code}.pdf"'},
     )
 
 

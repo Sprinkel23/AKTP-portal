@@ -1,7 +1,7 @@
 from datetime import date, datetime, timezone, timedelta
 from typing import Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -36,6 +36,7 @@ from app.services.helpers import (
     get_or_create_settings,
     list_revaluations_serialized,
     process_revaluation_review,
+    save_revaluation_scanned_script,
 )
 from app.services.notifications import (
     build_direct_links,
@@ -999,6 +1000,25 @@ def staff_download_fee_receipt_pdf(
 @router.get("/revaluations")
 def staff_list_revaluations(db: Session = Depends(get_db)):
     return list_revaluations_serialized(db)
+
+
+@router.post("/revaluations/{req_id}/upload-script")
+async def staff_upload_scanned_script(
+    req_id: int,
+    file: UploadFile = File(...),
+    request: Request = None,
+    current_user: User = Depends(require_roles(["staff"])),
+    db: Session = Depends(get_db),
+):
+    raw = await file.read()
+    return save_revaluation_scanned_script(
+        db,
+        req_id=req_id,
+        raw_bytes=raw,
+        filename=file.filename or "script.pdf",
+        uploader_user=current_user,
+        request=request,
+    )
 
 
 @router.post("/revaluations/{req_id}/review")

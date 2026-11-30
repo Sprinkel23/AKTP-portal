@@ -869,6 +869,39 @@ def run_verification():
         )
         assert adm_rv_rej.status_code == 200 and adm_rv_rej.json()["item"]["status"] == "REJECTED"
 
+        # Scanned Copy of Answer Script + Re-Totalling check
+        sc_req = client.post(
+            "/api/student/revaluations",
+            headers=auth_header(student_auth["access_token"]),
+            json={
+                "examination_id": exam_id,
+                "subject_id": st_rv_sub.get("subject_id"),
+                "subject_name": st_rv_sub["subject"],
+                "request_type": "SCANNED_COPY",
+                "reason": "Need scanned answer sheet PDF copy",
+            },
+        )
+        assert sc_req.status_code == 200, sc_req.text
+        sc_id = sc_req.json()["item"]["id"]
+        sc_up = client.post(
+            f"/api/admin/revaluations/{sc_id}/upload-script",
+            headers=auth_header(admin_auth["access_token"]),
+            files={"file": ("answer_script.pdf", b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF", "application/pdf")},
+        )
+        assert sc_up.status_code == 200 and (sc_up.json()["item"]["scanned_copy_path"] or "").startswith("data:application/pdf;base64,"), sc_up.text
+        rt_req = client.post(
+            "/api/student/revaluations",
+            headers=auth_header(student_auth["access_token"]),
+            json={
+                "examination_id": exam_id,
+                "subject_id": st_rv_sub.get("subject_id"),
+                "subject_name": st_rv_sub["subject"],
+                "request_type": "RE_TOTALLING",
+                "reason": "Re-totalling check for section C",
+            },
+        )
+        assert rt_req.status_code == 200 and rt_req.json()["item"]["status"] == "PENDING", rt_req.text
+
         # Cleanup test student so seeded state stays tidy
         client.delete(f"/api/admin/students/{new_sid}?hard_delete=true", headers=auth_header(admin_auth["access_token"]))
 

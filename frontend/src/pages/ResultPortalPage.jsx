@@ -445,7 +445,9 @@ export default function ResultPortalPage() {
                   className="rounded-lg border px-3 py-2 bg-white font-semibold"
                 >
                   <option value="REVALUATION">Paper Revaluation</option>
-                  <option value="RE_ENTRY">Marks Re-Entry / Re-Totalling</option>
+                  <option value="RE_TOTALLING">Re-Totalling / Marks Counting</option>
+                  <option value="RE_ENTRY">Marks Re-Entry Correction</option>
+                  <option value="SCANNED_COPY">Scanned Copy of Answer Script</option>
                 </select>
                 <input
                   type="number"
@@ -475,20 +477,31 @@ export default function ResultPortalPage() {
 
               {revals.length > 0 && (
                 <div className="space-y-2">
-                  <div className="text-xs font-bold text-[#0A2463]">Submitted Re-Entry / Revaluation Requests</div>
+                  <div className="text-xs font-bold text-[#0A2463]">Submitted Re-Totalling / Revaluation / Scanned Copy Requests</div>
                   <div className="grid sm:grid-cols-2 gap-2.5 text-xs">
                     {revals.map((rv) => (
-                      <div key={rv.id} className="p-3 rounded-lg border bg-white flex justify-between items-start gap-2">
-                        <div>
-                          <div className="font-bold text-[#0A2463]">{rv.subject_name} • {rv.request_type.replace("_", " ")}</div>
-                          <div className="text-slate-600 mt-0.5">Current: {rv.current_marks ?? "-"} | Reason: {rv.reason}</div>
-                          {rv.reviewer_remarks && <div className="text-emerald-700 mt-0.5 font-semibold">Reviewer Note: {rv.reviewer_remarks}</div>}
+                      <div key={rv.id} className="p-3 rounded-lg border bg-white flex flex-col justify-between gap-2">
+                        <div className="flex justify-between items-start gap-2">
+                          <div>
+                            <div className="font-bold text-[#0A2463]">{rv.subject_name} • {rv.request_type.replace(/_/g, " ")}</div>
+                            <div className="text-slate-600 mt-0.5">Current: {rv.current_marks ?? "-"} | Reason: {rv.reason}</div>
+                            {rv.reviewer_remarks && <div className="text-emerald-700 mt-0.5 font-semibold">Reviewer Note: {rv.reviewer_remarks}</div>}
+                          </div>
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
+                            rv.status === "APPROVED" ? "bg-emerald-100 text-emerald-800" : rv.status === "REJECTED" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"
+                          }`}>
+                            {rv.status === "PENDING" ? "COMING SOON • WILL NOTIFY" : `${rv.status}${rv.updated_marks != null ? ` (${rv.updated_marks})` : ""}`}
+                          </span>
                         </div>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          rv.status === "APPROVED" ? "bg-emerald-100 text-emerald-800" : rv.status === "REJECTED" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"
-                        }`}>
-                          {rv.status}{rv.updated_marks != null ? ` (${rv.updated_marks})` : ""}
-                        </span>
+                        {rv.scanned_copy_path && (
+                          <a
+                            href={rv.scanned_copy_path}
+                            download={`Scanned_Answer_Script_${rv.subject_name}_${rv.id}`}
+                            className="inline-flex w-fit items-center gap-1 px-3 py-1 rounded bg-[#0A2463] text-white text-[11px] font-bold"
+                          >
+                            <Download className="w-3 h-3" /> Download Scanned Answer Script
+                          </a>
+                        )}
                       </div>
                     ))}
                   </div>
