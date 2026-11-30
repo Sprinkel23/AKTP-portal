@@ -473,6 +473,14 @@ class StaffCreateRequest(BaseModel):
     password: Optional[str] = None
 
 
+class StaffSignupRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    phone: str = Field(..., min_length=8, max_length=32)
+    email: Optional[str] = None
+    username: Optional[str] = None
+    password: Optional[str] = None
+
+
 class StaffSendMarksNotificationRequest(BaseModel):
     student_id: int
     examination_id: Optional[int] = None

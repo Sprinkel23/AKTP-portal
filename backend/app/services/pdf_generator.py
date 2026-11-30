@@ -171,11 +171,15 @@ def generate_marks_card_pdf(
             c.setFillColor(GOLD)
             c.rect(x0, y0, 5 * mm, 5 * mm, fill=1, stroke=0)
 
-    # Subtle diagonal institutional security watermark
+    # Light transparent dark charcoal diagonal institutional security watermark
     c.saveState()
     c.translate(width / 2, height / 2)
     c.rotate(34)
-    c.setFillColor(colors.HexColor("#EEF2FF"))
+    c.setFillColor(colors.Color(0.08, 0.10, 0.14))
+    try:
+        c.setFillAlpha(0.08)
+    except Exception:
+        c.setFillColor(colors.HexColor("#E5E7EB"))
     c.setFont("Helvetica-Bold", 30)
     c.drawCentredString(0, 12, "AK TUITION • VERIFIED")
     c.setFont("Helvetica-Bold", 18)
@@ -892,34 +896,34 @@ def generate_question_paper_pdf(
 
     def _draw_qp_watermark(canvas_obj, _doc):
         canvas_obj.saveState()
+        # Light transparent dark charcoal watermark ink so text beneath remains sharp and readable
+        dark_wm_color = colors.Color(0.08, 0.10, 0.14)
         if confidential_mode:
             # Draw 3 parallel diagonal bands shifted perpendicular by +/- 62mm so they never overlap
             canvas_obj.translate(A4[0] / 2.0, A4[1] / 2.0)
             canvas_obj.rotate(36)
+            canvas_obj.setFillColor(dark_wm_color)
             try:
-                canvas_obj.setFillAlpha(0.18)
+                canvas_obj.setFillAlpha(0.10)
             except Exception:
-                pass
-            canvas_obj.setFillColor(MAROON)
+                canvas_obj.setFillColor(colors.HexColor("#D1D5DB"))
             canvas_obj.setFont("Helvetica-Bold", 38)
             canvas_obj.drawCentredString(0, 62 * mm, "CONFIDENTIAL")
 
-            canvas_obj.setFillColor(NAVY)
             ex_text = exam_wm[:34]
             canvas_obj.setFont("Helvetica-Bold", 32 if len(ex_text) <= 20 else 24)
             canvas_obj.drawCentredString(0, 0, ex_text)
 
-            canvas_obj.setFillColor(SLATE)
             canvas_obj.setFont("Helvetica-Bold", 19)
             canvas_obj.drawCentredString(0, -62 * mm, f"DOWNLOADED: {dl_stamp}")
         elif wm_label:
             canvas_obj.translate(A4[0] / 2.0, A4[1] / 2.0)
             canvas_obj.rotate(36)
-            canvas_obj.setFillColor(colors.HexColor("#94A3B8"))
+            canvas_obj.setFillColor(dark_wm_color)
             try:
-                canvas_obj.setFillAlpha(0.24)
+                canvas_obj.setFillAlpha(0.10)
             except Exception:
-                pass
+                canvas_obj.setFillColor(colors.HexColor("#D1D5DB"))
             fsize = 42 if len(wm_label) <= 18 else 30
             canvas_obj.setFont("Helvetica-Bold", fsize)
             canvas_obj.drawCentredString(0, 0, wm_label.upper())

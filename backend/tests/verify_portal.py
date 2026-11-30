@@ -636,6 +636,17 @@ def run_verification():
         assert adm_stf_reset.status_code == 200
         client.delete(f"/api/admin/staff/{new_stf_id}", headers=auth_header(admin_auth["access_token"]))  # deactivate test staff
 
+        # Staff Self-Signup -> auto-generated credentials -> login -> deactivate
+        stf_signup_phone = f"97{str(int(datetime.utcnow().timestamp()))[-8:]}"
+        stf_signup = client.post(
+            "/api/auth/staff/signup",
+            json={"full_name": "SelfSignup Staff", "phone": stf_signup_phone},
+        )
+        assert stf_signup.status_code == 200, stf_signup.text
+        stf_creds = stf_signup.json()["generated_credentials"]
+        login(client, stf_creds["staff_username"], stf_creds["staff_password"], "staff")
+        client.delete(f"/api/admin/staff/{stf_signup.json()['user']['id']}", headers=auth_header(admin_auth["access_token"]))
+
         # Teacher AI Question Paper generator from topic + chapters + syllabus_text
         qp_marks = float(target_es["max_marks"])
         ai_qp = client.post(

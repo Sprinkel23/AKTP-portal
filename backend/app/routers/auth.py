@@ -23,6 +23,7 @@ from app.schemas import (
     LoginRequest,
     ParentPhoneLoginRequest,
     ResetPasswordRequest,
+    StaffSignupRequest,
     StudentSignupRequest,
     TeacherOtpRequest,
     TeacherOtpVerify,
@@ -477,5 +478,107 @@ def student_self_signup(payload: StudentSignupRequest, request: Request, db: Ses
             "class_name": f"{cls_obj.name} ({cls_obj.section})",
             "parent_phone": parent_obj.phone,
             "parent_password": p_pwd_out if parent_is_new else None,
+        },
+    }
+
+
+@router.post("/staff/signup")
+def staff_self_signup(payload: StaffSignupRequest, request: Request, db: Session = Depends(get_db)):
+    digits = "".join(ch for ch in payload.phone if ch.isdigit())
+    if len(digits) < 10:
+        raise HTTPException(status_code=400, detail="Enter a valid 10-digit mobile number.")
+    tail10 = digits[-10:]
+    clean_phone = f"+91{tail10}" if len(digits) == 10 else f"+{digits}"
+
+    staff_role = db.query(Role).filter(Role.name == "staff").first()
+    if not staff_role:
+        staff_role = Role(name="staff", description="AK Tuition office & academic staff account")
+        db.add(staff_role)
+        db.flush()
+
+    existing_staff = (
+        db.query(User)
+        .filter(User.role_id == staff_role.id, User.phone.endswith(tail10), User.is_active == True)
+        .first()
+    )
+    if existing_staff:
+        raise HTTPException(
+            status_code=409,
+            detail=f"This mobile number is already registered for Staff ({existing_staff.username}). Use Staff Login or Forgot Password.",
+        )
+
+    raw_uname = (payload.username or "").strip().lower()
+    if raw_uname:
+        if db.query(User).filter(func.lower(User.username) == raw_uname).first():
+            raise HTTPException(status_code=409, detail="Chosen username is already taken. Leave blank for auto-generation or pick another.")
+        uname = raw_uname
+    else:
+        idx = db.query(User).filter(User.role_id == staff_role.id).count() + 1
+        uname = f"staff{idx}"
+        while db.query(User).filter(func.lower(User.username) == uname).first():
+            idx += 1
+            uname = f"staff{idx}"
+
+    raw_pwd = (payload.password or "").strip()
+    if raw_pwd and len(raw_pwd) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
+    pwd = raw_pwd or generate_unique_password("ST")
+    full_name = payload.full_name.strip()
+
+    stf_user = User(
+        username=uname,
+        email=(payload.email or "").strip() or None,
+        phone=clean_phone,
+        full_name=full_name,
+        password_hash=hash_password(pwd),
+        role_id=staff_role.id,
+        is_active=True,
+    )
+    db.add(stf_user)
+    db.flush()
+
+    staff_code = f"STF-{stf_user.id:03d}"
+    token = create_access_token(stf_user.id, "staff", stf_user.username)
+    welcome_msg = (
+        f"Welcome to AK Tuition Staff Portal! {full_name} ({staff_code}) registered. "
+        f"Username: {uname}, Password: {pwd}."
+    )
+    send_notification(
+        db,
+        recipient_phone=clean_phone,
+        channel="WHATSAPP",
+        notification_type="WELCOME_CREDENTIAL",
+        message=welcome_msg,
+        dedup_key=f"STAFF_SIGNUP_{stf_user.id}",
+        recipient_user_id=stf_user.id,
+    )
+    dispatch_group_workflow_event(
+        db,
+        event_type="STAFF_SIGNUP",
+        title="New Staff Self-Signup",
+        message=f"{full_name} ({staff_code}, username: {uname}) joined AK Tuition Staff Portal.",
+        entity_id=staff_code,
+    )
+    log_audit(db, stf_user.id, "STAFF_SELF_SIGNUP", "staff", staff_code, {"phone_tail": tail10}, request)
+    db.commit()
+
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user": {
+            "id": stf_user.id,
+            "username": stf_user.username,
+            "full_name": stf_user.full_name,
+            "email": stf_user.email,
+            "phone": stf_user.phone,
+            "role": "staff",
+            "staff_code": staff_code,
+        },
+        "generated_credentials": {
+            "full_name": full_name,
+            "staff_code": staff_code,
+            "staff_username": uname,
+            "staff_password": pwd,
+            "phone": clean_phone,
         },
     }

@@ -44,6 +44,15 @@ export default function PortalHomePage() {
 
   const [staffUser, setStaffUser] = useState("");
   const [staffPassword, setStaffPassword] = useState("");
+  const [staffMode, setStaffMode] = useState("login"); // login | signup
+  const [staffSignupForm, setStaffSignupForm] = useState({
+    full_name: "",
+    phone: "",
+    email: "",
+    username: "",
+    password: "",
+  });
+  const [staffSignupCreds, setStaffSignupCreds] = useState(null);
 
   const [adminUser, setAdminUser] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
@@ -826,56 +835,224 @@ export default function PortalHomePage() {
 
             {/* 4. STAFF PORTAL TAB */}
             {!resetMode && activeTab === "staff" && (
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  doLogin(staffUser, staffPassword, "staff");
-                }}
-                className="space-y-5"
-              >
-                <div>
-                  <h2 className="text-2xl font-bold text-slate-900">Office &amp; Academic Staff Portal</h2>
-                  <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                    Maintain marks entry, prepare official result sheets, download confidential watermarked question papers, and issue fee receipts via SMS/WhatsApp.
-                  </p>
+              <div className="space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-2xl font-bold text-slate-900">
+                      {staffMode === "login" ? "Office & Academic Staff Portal" : "Staff Quick Sign Up"}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                      {staffMode === "login"
+                        ? "Maintain marks entry, prepare official result sheets, download confidential watermarked question papers, and issue fee receipts via SMS/WhatsApp."
+                        : "Register as AK Tuition Staff using your Name & Mobile Number — your Staff ID, Username & Password will be created automatically."}
+                    </p>
+                  </div>
+                  <div className="inline-flex rounded-lg border border-slate-200 p-1 bg-slate-50 text-xs font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStaffMode("login");
+                        setError("");
+                        setInfoMsg("");
+                      }}
+                      className={`px-3 py-1.5 rounded-md transition ${
+                        staffMode === "login" ? "bg-[#0b1366] text-white" : "text-slate-600"
+                      }`}
+                    >
+                      Staff Login
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStaffMode("signup");
+                        setStaffSignupCreds(null);
+                        setError("");
+                        setInfoMsg("");
+                      }}
+                      className={`px-3 py-1.5 rounded-md transition ${
+                        staffMode === "signup" ? "bg-[#0b1366] text-white" : "text-slate-600"
+                      }`}
+                    >
+                      Staff Quick Sign Up
+                    </button>
+                  </div>
                 </div>
 
-                <div className="grid sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Staff Username / Phone
-                    </label>
-                    <input
-                      required
-                      value={staffUser}
-                      onChange={(e) => setStaffUser(e.target.value)}
-                      placeholder="Enter staff username (e.g. staff1)"
-                      className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366] focus:ring-2 focus:ring-[#0b1366]/10"
-                    />
+                {staffSignupCreds ? (
+                  <div className="p-5 rounded-xl bg-emerald-50 border border-emerald-300 space-y-3">
+                    <div className="text-base font-bold text-emerald-900">Staff Account Created Successfully!</div>
+                    <p className="text-xs text-emerald-800">
+                      Save your auto-generated Staff login credentials below to manage marks, question papers, and fee receipts.
+                    </p>
+                    <div className="grid sm:grid-cols-3 gap-3 bg-white p-3.5 rounded-lg border border-emerald-200 text-xs">
+                      <div>
+                        <span className="text-slate-500 block">Staff Code</span>
+                        <strong className="text-sm font-mono text-[#0A2463]">{staffSignupCreds.creds.staff_code}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Staff Username</span>
+                        <strong className="text-sm font-mono text-[#0A2463]">{staffSignupCreds.creds.staff_username}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Staff Password</span>
+                        <strong className="text-sm font-mono text-emerald-700">{staffSignupCreds.creds.staff_password}</strong>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        loginSuccess(staffSignupCreds.access_token, staffSignupCreds.user);
+                        navigate("/staff", { replace: true });
+                      }}
+                      className="w-full py-2.5 rounded-lg bg-[#0A2463] hover:bg-[#1E40AF] text-white text-sm font-bold"
+                    >
+                      Continue to Staff Portal →
+                    </button>
                   </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                      Staff Password
-                    </label>
-                    <input
-                      type="password"
-                      required
-                      value={staffPassword}
-                      onChange={(e) => setStaffPassword(e.target.value)}
-                      placeholder="Enter staff password"
-                      className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366] focus:ring-2 focus:ring-[#0b1366]/10"
-                    />
-                  </div>
-                </div>
+                ) : staffMode === "login" ? (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      doLogin(staffUser, staffPassword, "staff");
+                    }}
+                    className="space-y-5"
+                  >
+                    <div className="grid sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Staff Username / Phone
+                        </label>
+                        <input
+                          required
+                          value={staffUser}
+                          onChange={(e) => setStaffUser(e.target.value)}
+                          placeholder="Enter staff username (e.g. staff1)"
+                          className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366] focus:ring-2 focus:ring-[#0b1366]/10"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Staff Password
+                        </label>
+                        <input
+                          type="password"
+                          required
+                          value={staffPassword}
+                          onChange={(e) => setStaffPassword(e.target.value)}
+                          placeholder="Enter staff password"
+                          className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366] focus:ring-2 focus:ring-[#0b1366]/10"
+                        />
+                      </div>
+                    </div>
 
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full py-3 rounded-lg bg-[#0b1366] hover:bg-[#14208c] text-white font-semibold text-sm transition disabled:opacity-60"
-                >
-                  {submitting ? "Signing in..." : "Sign in to Staff Portal"}
-                </button>
-              </form>
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full py-3 rounded-lg bg-[#0b1366] hover:bg-[#14208c] text-white font-semibold text-sm transition disabled:opacity-60"
+                    >
+                      {submitting ? "Signing in..." : "Sign in to Staff Portal"}
+                    </button>
+                  </form>
+                ) : (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      setError("");
+                      setInfoMsg("");
+                      setSubmitting(true);
+                      try {
+                        const res = await api.post("/api/auth/staff/signup", {
+                          full_name: staffSignupForm.full_name.trim(),
+                          phone: staffSignupForm.phone.trim(),
+                          email: staffSignupForm.email.trim() || null,
+                          username: staffSignupForm.username.trim() || null,
+                          password: staffSignupForm.password.trim() || null,
+                        });
+                        setStaffSignupCreds({
+                          access_token: res.data.access_token,
+                          user: res.data.user,
+                          creds: res.data.generated_credentials,
+                        });
+                      } catch (err) {
+                        setError(formatAuthError(err, "Unable to complete staff sign up."));
+                      } finally {
+                        setSubmitting(false);
+                      }
+                    }}
+                    className="space-y-4"
+                  >
+                    <div className="grid sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Staff Full Name *
+                        </label>
+                        <input
+                          required
+                          value={staffSignupForm.full_name}
+                          onChange={(e) => setStaffSignupForm({ ...staffSignupForm, full_name: e.target.value })}
+                          placeholder="Enter full name"
+                          className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Mobile Number *
+                        </label>
+                        <input
+                          required
+                          value={staffSignupForm.phone}
+                          onChange={(e) => setStaffSignupForm({ ...staffSignupForm, phone: e.target.value })}
+                          placeholder="Enter 10-digit mobile number"
+                          className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Preferred Username (optional)
+                        </label>
+                        <input
+                          value={staffSignupForm.username}
+                          onChange={(e) => setStaffSignupForm({ ...staffSignupForm, username: e.target.value })}
+                          placeholder="Leave blank for auto username"
+                          className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Password (optional, min 6 chars)
+                        </label>
+                        <input
+                          type="password"
+                          value={staffSignupForm.password}
+                          onChange={(e) => setStaffSignupForm({ ...staffSignupForm, password: e.target.value })}
+                          placeholder="Leave blank for auto password"
+                          className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366]"
+                        />
+                      </div>
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Email (optional)
+                        </label>
+                        <input
+                          type="email"
+                          value={staffSignupForm.email}
+                          onChange={(e) => setStaffSignupForm({ ...staffSignupForm, email: e.target.value })}
+                          placeholder="Optional email address"
+                          className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366]"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full py-3 rounded-lg bg-[#0b1366] hover:bg-[#14208c] text-white font-semibold text-sm transition disabled:opacity-60"
+                    >
+                      {submitting ? "Creating Staff Account..." : "Sign Up & Generate Staff Login"}
+                    </button>
+                  </form>
+                )}
+              </div>
             )}
 
             {/* 5. ADMIN PORTAL TAB */}
