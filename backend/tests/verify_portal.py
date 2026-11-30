@@ -782,6 +782,62 @@ def run_verification():
         ai_kn = client.post("/api/public/ai-assistant", json={"message": "ಫಲಿತಾಂಶ ಹೇಗೆ ನೋಡುವುದು?", "language": "auto"})
         assert ai_kn.status_code == 200 and any("\u0c80" <= ch <= "\u0cff" for ch in ai_kn.json()["reply"])
 
+        # 14. Student Marks Re-Entry & Revaluation Flow (Student Portal + /results Token + Staff/Admin Review)
+        st_rv_sub = st_results_after[0]["subjects"][0]
+        rv_create = client.post(
+            "/api/student/revaluations",
+            headers=auth_header(student_auth["access_token"]),
+            json={
+                "examination_id": exam_id,
+                "subject_id": st_rv_sub.get("subject_id"),
+                "subject_name": st_rv_sub["subject"],
+                "request_type": "RE_ENTRY",
+                "expected_marks": float(st_rv_sub["max_marks"]),
+                "reason": "Recount Section B totalling check",
+            },
+        )
+        assert rv_create.status_code == 200, rv_create.text
+        rv_id = rv_create.json()["item"]["id"]
+        rv_student_list = client.get("/api/student/revaluations", headers=auth_header(student_auth["access_token"])).json()
+        assert any(r["id"] == rv_id and r["status"] == "PENDING" for r in rv_student_list)
+
+        # Staff reviews and updates marks -> verify published score updates cleanly
+        assert any(r["id"] == rv_id for r in client.get("/api/staff/revaluations", headers=auth_header(staff_auth["access_token"])).json())
+        assert any(r["id"] == rv_id for r in client.get("/api/teacher/revaluations", headers=auth_header(teacher_auth["access_token"])).json())
+        new_score = min(float(st_rv_sub["max_marks"]), float(st_rv_sub["marks_obtained"]) + 1.0)
+        rv_approve = client.post(
+            f"/api/staff/revaluations/{rv_id}/review",
+            headers=auth_header(staff_auth["access_token"]),
+            json={"action": "APPROVE", "updated_marks": new_score, "reviewer_remarks": "Totalling corrected +1", "send_notifications": True},
+        )
+        assert rv_approve.status_code == 200 and rv_approve.json()["item"]["status"] == "APPROVED", rv_approve.text
+        st_after_rv = client.get("/api/student/results", headers=auth_header(student_auth["access_token"])).json()
+        target_rv_exam = next(ex for ex in st_after_rv if ex["examination_id"] == exam_id)
+        matched_sub = next(s for s in target_rv_exam["subjects"] if s["subject"] == st_rv_sub["subject"])
+        assert matched_sub["marks_obtained"] == new_score, f"Expected {new_score}, got {matched_sub}"
+
+        # Public /results page token-based revaluation request + Admin review
+        pub_rv_tok = stf_send_marks.json()["marksheet_pdf_url"].split("token=")[-1]
+        pub_rv_post = client.post(
+            "/api/public/results/revaluation",
+            json={
+                "token": pub_rv_tok,
+                "subject_name": st_rv_sub["subject"],
+                "request_type": "REVALUATION",
+                "reason": "Request answer paper check on Q4",
+            },
+        )
+        assert pub_rv_post.status_code == 200, pub_rv_post.text
+        pub_rv_id = pub_rv_post.json()["item"]["id"]
+        pub_rv_list = client.get(f"/api/public/results/revaluations?token={pub_rv_tok}").json()
+        assert any(r["id"] == pub_rv_id for r in pub_rv_list)
+        adm_rv_rej = client.post(
+            f"/api/admin/revaluations/{pub_rv_id}/review",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"action": "REJECT", "reviewer_remarks": "Verified Q4, no change"},
+        )
+        assert adm_rv_rej.status_code == 200 and adm_rv_rej.json()["item"]["status"] == "REJECTED"
+
         # Cleanup test student so seeded state stays tidy
         client.delete(f"/api/admin/students/{new_sid}?hard_delete=true", headers=auth_header(admin_auth["access_token"]))
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")

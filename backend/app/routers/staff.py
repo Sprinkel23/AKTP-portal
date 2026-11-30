@@ -24,6 +24,7 @@ from app.models import (
     User,
 )
 from app.schemas import (
+    RevaluationReviewRequest,
     StaffSendMarksNotificationRequest,
     TeacherAllSubjectsMarksEntry,
     TeacherFeeCollectRequest,
@@ -33,6 +34,8 @@ from app.services.helpers import (
     compute_class_rank,
     compute_grade,
     get_or_create_settings,
+    list_revaluations_serialized,
+    process_revaluation_review,
 )
 from app.services.notifications import (
     build_direct_links,
@@ -920,4 +923,29 @@ def staff_download_fee_receipt_pdf(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="AK_FeeReceipt_{st.student_code}_{pay.id}.pdf"'},
+    )
+
+
+@router.get("/revaluations")
+def staff_list_revaluations(db: Session = Depends(get_db)):
+    return list_revaluations_serialized(db)
+
+
+@router.post("/revaluations/{req_id}/review")
+def staff_review_revaluation(
+    req_id: int,
+    payload: RevaluationReviewRequest,
+    request: Request,
+    current_user: User = Depends(require_roles(["staff"])),
+    db: Session = Depends(get_db),
+):
+    return process_revaluation_review(
+        db,
+        req_id=req_id,
+        action=payload.action,
+        updated_marks=payload.updated_marks,
+        reviewer_remarks=payload.reviewer_remarks,
+        send_notifications=payload.send_notifications,
+        reviewer_user=current_user,
+        request=request,
     )

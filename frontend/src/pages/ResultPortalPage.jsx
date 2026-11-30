@@ -23,6 +23,10 @@ export default function ResultPortalPage() {
   const [error, setError] = useState("");
   const [infoMsg, setInfoMsg] = useState("");
   const [loading, setLoading] = useState(false);
+  const [revals, setRevals] = useState([]);
+  const [revalForm, setRevalForm] = useState({ subject_id: "", request_type: "REVALUATION", expected_marks: "", reason: "" });
+  const [revalSending, setRevalSending] = useState(false);
+  const [revalFeedback, setRevalFeedback] = useState({ type: "", text: "" });
 
   const loadCaptcha = async () => {
     try {
@@ -59,8 +63,18 @@ export default function ResultPortalPage() {
         captcha_answer: captchaAnswer.trim(),
       });
       setAvailableExams(res.data.available_examinations || []);
-      setResult(res.data.result);
-      setSelectedExamId(String(res.data.result.examination_id));
+      const fetchedResult = res.data.result;
+      setResult(fetchedResult);
+      setSelectedExamId(String(fetchedResult.examination_id));
+      setRevalForm((prev) => ({
+        ...prev,
+        subject_id: fetchedResult.subjects?.[0]?.subject_id ? String(fetchedResult.subjects[0].subject_id) : "",
+      }));
+      if (fetchedResult.download_token) {
+        api.get(`/api/public/results/revaluations?token=${encodeURIComponent(fetchedResult.download_token)}`)
+          .then((r) => setRevals(r.data || []))
+          .catch(() => setRevals([]));
+      }
       loadCaptcha();
     } catch (err) {
       setError(err.response?.data?.detail || "Unable to fetch examination result. Verify Register No. & CAPTCHA.");
@@ -339,6 +353,118 @@ export default function ResultPortalPage() {
             </div>
 
             <OfficialMarksCardSheet result={result} />
+
+            {/* Raise Marks Re-Entry / Revaluation Request */}
+            <div className="no-print border-t pt-6 mt-4 space-y-4">
+              <div>
+                <h3 className="text-base sm:text-lg font-extrabold text-[#0A2463]">
+                  Raise Marks Re-Entry / Revaluation Request
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Noticed a totalling mismatch or want answer-paper revaluation? Submit your request directly to the Controller of Examinations &amp; Staff.
+                </p>
+              </div>
+
+              {revalFeedback.text && (
+                <div className={`p-3 rounded-lg border text-xs font-bold ${revalFeedback.type === "error" ? "bg-red-50 border-red-300 text-red-800" : "bg-emerald-50 border-emerald-300 text-emerald-800"}`}>
+                  {revalFeedback.text}
+                </div>
+              )}
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setRevalFeedback({ type: "", text: "" });
+                  setRevalSending(true);
+                  try {
+                    const subjObj = (result.subjects || []).find((s) => String(s.subject_id) === String(revalForm.subject_id));
+                    const res = await api.post("/api/public/results/revaluation", {
+                      token: result.download_token,
+                      subject_id: revalForm.subject_id ? Number(revalForm.subject_id) : null,
+                      subject_name: subjObj?.subject || null,
+                      request_type: revalForm.request_type,
+                      expected_marks: revalForm.expected_marks !== "" ? Number(revalForm.expected_marks) : null,
+                      reason: revalForm.reason.trim(),
+                    });
+                    setRevalFeedback({ type: "success", text: res.data.message });
+                    setRevalForm({ ...revalForm, expected_marks: "", reason: "" });
+                    const listRes = await api.get(`/api/public/results/revaluations?token=${encodeURIComponent(result.download_token)}`);
+                    setRevals(listRes.data || []);
+                  } catch (err) {
+                    setRevalFeedback({ type: "error", text: err.response?.data?.detail || "Could not submit revaluation request." });
+                  } finally {
+                    setRevalSending(false);
+                  }
+                }}
+                className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs bg-slate-50 p-4 rounded-xl border"
+              >
+                <select
+                  value={revalForm.subject_id}
+                  onChange={(e) => setRevalForm({ ...revalForm, subject_id: e.target.value })}
+                  className="rounded-lg border px-3 py-2 bg-white font-semibold"
+                >
+                  {(result.subjects || []).map((s, i) => (
+                    <option key={s.subject_id || i} value={s.subject_id || ""}>
+                      {s.subject} ({s.marks_obtained}/{s.max_marks})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={revalForm.request_type}
+                  onChange={(e) => setRevalForm({ ...revalForm, request_type: e.target.value })}
+                  className="rounded-lg border px-3 py-2 bg-white font-semibold"
+                >
+                  <option value="REVALUATION">Paper Revaluation</option>
+                  <option value="RE_ENTRY">Marks Re-Entry / Re-Totalling</option>
+                </select>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.5"
+                  placeholder="Expected Marks (optional)"
+                  value={revalForm.expected_marks}
+                  onChange={(e) => setRevalForm({ ...revalForm, expected_marks: e.target.value })}
+                  className="rounded-lg border px-3 py-2 bg-white"
+                />
+                <input
+                  required
+                  minLength={3}
+                  placeholder="Reason / Question number details *"
+                  value={revalForm.reason}
+                  onChange={(e) => setRevalForm({ ...revalForm, reason: e.target.value })}
+                  className="rounded-lg border px-3 py-2 bg-white"
+                />
+                <button
+                  type="submit"
+                  disabled={revalSending}
+                  className="sm:col-span-2 lg:col-span-4 py-2.5 rounded-lg bg-[#0A2463] hover:bg-[#1E40AF] text-white font-bold disabled:opacity-60"
+                >
+                  {revalSending ? "Submitting Request..." : "Submit Re-Entry / Revaluation Request"}
+                </button>
+              </form>
+
+              {revals.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-xs font-bold text-[#0A2463]">Submitted Re-Entry / Revaluation Requests</div>
+                  <div className="grid sm:grid-cols-2 gap-2.5 text-xs">
+                    {revals.map((rv) => (
+                      <div key={rv.id} className="p-3 rounded-lg border bg-white flex justify-between items-start gap-2">
+                        <div>
+                          <div className="font-bold text-[#0A2463]">{rv.subject_name} • {rv.request_type.replace("_", " ")}</div>
+                          <div className="text-slate-600 mt-0.5">Current: {rv.current_marks ?? "-"} | Reason: {rv.reason}</div>
+                          {rv.reviewer_remarks && <div className="text-emerald-700 mt-0.5 font-semibold">Reviewer Note: {rv.reviewer_remarks}</div>}
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          rv.status === "APPROVED" ? "bg-emerald-100 text-emerald-800" : rv.status === "REJECTED" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"
+                        }`}>
+                          {rv.status}{rv.updated_marks != null ? ` (${rv.updated_marks})` : ""}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </main>

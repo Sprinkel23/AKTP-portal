@@ -15,9 +15,16 @@ from app.schemas import (
     ContactInquiryRequest,
     PublicResultLookupRequest,
     PublicResultOtpRequest,
+    PublicRevaluationCreateRequest,
 )
 from app.security import create_signed_payload, decode_signed_payload, get_optional_user, log_audit
-from app.services.helpers import compute_class_rank, compute_grade, get_or_create_settings
+from app.services.helpers import (
+    compute_class_rank,
+    compute_grade,
+    create_revaluation_request_record,
+    get_or_create_settings,
+    list_revaluations_serialized,
+)
 from app.services.notifications import build_direct_links, send_notification
 from app.services.pdf_generator import _doc_signature_hash, generate_fee_receipt_pdf, generate_marks_card_pdf, generate_salary_slip_pdf, number_to_words, result_division
 
@@ -219,6 +226,7 @@ def verify_markscard(code: str, exam: Optional[int] = None, db: Session = Depend
         "teacher_remarks": remark,
         "subjects": [
             {
+                "subject_id": m.subject_id,
                 "subject": m.subject.name if m.subject else "",
                 "max_marks": float(m.max_marks),
                 "min_marks": round(float(m.max_marks) * 0.35),
@@ -384,6 +392,7 @@ def _format_official_result_payload(db: Session, st: Student, target_exam_id: in
         "download_token": dl_token,
         "subjects": [
             {
+                "subject_id": m.subject_id,
                 "subject": m.subject.name if m.subject else "",
                 "max_marks": float(m.max_marks),
                 "min_marks": round(float(m.max_marks) * 0.35),
@@ -860,3 +869,34 @@ def ak_ai_assistant(
             f"(**{settings.phone}**) ಕುರಿತು ಕನ್ನಡ ಅಥವಾ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ಪ್ರಶ್ನೆಗಳನ್ನು ಕೇಳಬಹುದು."
         ),
     )
+
+
+@router.get("/results/revaluations")
+def list_public_result_revaluations(token: str = Query(...), db: Session = Depends(get_db)):
+    data = decode_signed_payload(token)
+    sid, eid = data.get("sid"), data.get("eid")
+    if not sid or not eid:
+        raise HTTPException(status_code=400, detail="Invalid result verification token.")
+    return list_revaluations_serialized(db, student_id=int(sid), examination_id=int(eid))
+
+
+@router.post("/results/revaluation")
+def submit_public_result_revaluation(payload: PublicRevaluationCreateRequest, db: Session = Depends(get_db)):
+    data = decode_signed_payload(payload.token)
+    sid, eid = data.get("sid"), data.get("eid")
+    if not sid or not eid:
+        raise HTTPException(status_code=400, detail="Invalid or expired result token. Please look up your result again.")
+    st = db.query(Student).filter(Student.id == int(sid), Student.is_active == True).first()
+    if not st:
+        raise HTTPException(status_code=404, detail="Student not found.")
+    item = create_revaluation_request_record(
+        db,
+        student=st,
+        examination_id=int(eid),
+        subject_id=payload.subject_id,
+        subject_name=payload.subject_name,
+        request_type=payload.request_type,
+        expected_marks=payload.expected_marks,
+        reason=payload.reason,
+    )
+    return {"item": item, "message": f"{item['request_type'].replace('_', ' ').title()} request submitted (#{item['id']}). Teacher/Staff/Admin will review it shortly."}

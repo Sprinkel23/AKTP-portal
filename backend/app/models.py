@@ -632,3 +632,29 @@ class InstitutionSetting(Base):
     gemini_api_key = Column(String(255), nullable=True)
     notification_templates = Column(JSON, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class RevaluationRequest(Base):
+    __tablename__ = "revaluation_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    student_id = Column(Integer, ForeignKey("students.id", ondelete="CASCADE"), nullable=False, index=True)
+    examination_id = Column(Integer, ForeignKey("examinations.id", ondelete="CASCADE"), nullable=False, index=True)
+    subject_id = Column(Integer, ForeignKey("subjects.id", ondelete="SET NULL"), nullable=True, index=True)
+    mark_id = Column(Integer, ForeignKey("marks.id", ondelete="SET NULL"), nullable=True)
+    request_type = Column(String(24), default="REVALUATION", nullable=False)  # REVALUATION | RE_ENTRY
+    current_marks = Column(Numeric(6, 2), nullable=True)
+    expected_marks = Column(Numeric(6, 2), nullable=True)
+    reason = Column(Text, nullable=False)
+    status = Column(String(24), default="PENDING", nullable=False, index=True)  # PENDING | APPROVED | REJECTED
+    updated_marks = Column(Numeric(6, 2), nullable=True)
+    reviewer_remarks = Column(Text, nullable=True)
+    reviewed_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reviewed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    student = relationship("Student")
+    examination = relationship("Examination")
+    subject = relationship("Subject")
+    mark = relationship("Mark")
+    reviewed_by = relationship("User")

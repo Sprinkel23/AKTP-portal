@@ -18,9 +18,15 @@ from app.models import (
     StudentTestAttempt,
     User,
 )
-from app.schemas import TestAttemptSubmit
+from app.schemas import RevaluationCreateRequest, TestAttemptSubmit
 from app.security import require_roles
-from app.services.helpers import compute_class_rank, compute_grade, get_or_create_settings
+from app.services.helpers import (
+    compute_class_rank,
+    compute_grade,
+    create_revaluation_request_record,
+    get_or_create_settings,
+    list_revaluations_serialized,
+)
 from app.services.pdf_generator import (
     generate_branded_table_pdf,
     generate_fee_receipt_pdf,
@@ -247,6 +253,7 @@ def student_published_results(current_user: User = Depends(require_roles(["stude
                 "total_obtained": 0.0,
             }
         grouped[eid]["subjects"].append({
+            "subject_id": m.subject_id,
             "subject": m.subject.name if m.subject else "",
             "max_marks": float(m.max_marks),
             "marks_obtained": float(m.marks_obtained),
@@ -582,3 +589,29 @@ def view_attempt_result(attempt_id: int, current_user: User = Depends(require_ro
             for a in attempt.answers
         ],
     }
+
+
+@router.get("/revaluations")
+def list_student_revaluations(current_user: User = Depends(require_roles(["student"])), db: Session = Depends(get_db)):
+    st = _get_student(current_user, db)
+    return list_revaluations_serialized(db, student_id=st.id)
+
+
+@router.post("/revaluations")
+def create_student_revaluation(
+    payload: RevaluationCreateRequest,
+    current_user: User = Depends(require_roles(["student"])),
+    db: Session = Depends(get_db),
+):
+    st = _get_student(current_user, db)
+    item = create_revaluation_request_record(
+        db,
+        student=st,
+        examination_id=payload.examination_id,
+        subject_id=payload.subject_id,
+        subject_name=payload.subject_name,
+        request_type=payload.request_type,
+        expected_marks=payload.expected_marks,
+        reason=payload.reason,
+    )
+    return {"item": item, "message": f"{item['request_type'].replace('_', ' ').title()} request submitted (#{item['id']})."}

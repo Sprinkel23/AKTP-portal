@@ -43,6 +43,7 @@ from app.schemas import (
     AttendanceBulkCreate,
     MarksBulkEntry,
     QuestionPaperCreate,
+    RevaluationReviewRequest,
     TeacherAiQuestionPaperRequest,
     TeacherAllSubjectsMarksEntry,
     TeacherBankDetailsUpdate,
@@ -58,6 +59,8 @@ from app.services.helpers import (
     generate_next_student_code,
     generate_unique_password,
     get_or_create_settings,
+    list_revaluations_serialized,
+    process_revaluation_review,
 )
 from app.services.notifications import (
     build_direct_links,
@@ -2047,6 +2050,7 @@ def download_question_paper_pdf(
         submitted_at_str=_fmt_ist(qp.created_at),
         exam_name=qp.examination.name if qp.examination else qp.title,
         confidential_mode=False,
+        downloaded_at_str=_fmt_ist(datetime.utcnow()),
         questions=[
             {
                 "question_type": q.question_type,
@@ -2135,3 +2139,28 @@ def evaluate_test_attempt(
     attempt.teacher_feedback = payload.teacher_feedback
     db.commit()
     return {"message": "Evaluation saved.", "total_score": float(attempt.total_score)}
+
+
+@router.get("/revaluations")
+def teacher_list_revaluations(db: Session = Depends(get_db)):
+    return list_revaluations_serialized(db)
+
+
+@router.post("/revaluations/{req_id}/review")
+def teacher_review_revaluation(
+    req_id: int,
+    payload: RevaluationReviewRequest,
+    request: Request,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    return process_revaluation_review(
+        db,
+        req_id=req_id,
+        action=payload.action,
+        updated_marks=payload.updated_marks,
+        reviewer_remarks=payload.reviewer_remarks,
+        send_notifications=payload.send_notifications,
+        reviewer_user=current_user,
+        request=request,
+    )

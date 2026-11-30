@@ -491,6 +491,31 @@ class StaffSignupRequest(BaseModel):
     password: Optional[str] = None
 
 
+class RevaluationCreateRequest(BaseModel):
+    examination_id: int
+    subject_id: Optional[int] = None
+    subject_name: Optional[str] = None
+    request_type: str = "REVALUATION"  # REVALUATION | RE_ENTRY
+    expected_marks: Optional[float] = Field(None, ge=0)
+    reason: str = Field(..., min_length=3, max_length=1000)
+
+
+class PublicRevaluationCreateRequest(BaseModel):
+    token: str
+    subject_id: Optional[int] = None
+    subject_name: Optional[str] = None
+    request_type: str = "REVALUATION"  # REVALUATION | RE_ENTRY
+    expected_marks: Optional[float] = Field(None, ge=0)
+    reason: str = Field(..., min_length=3, max_length=1000)
+
+
+class RevaluationReviewRequest(BaseModel):
+    action: str  # APPROVE | REJECT
+    updated_marks: Optional[float] = Field(None, ge=0)
+    reviewer_remarks: Optional[str] = None
+    send_notifications: bool = True
+
+
 class StaffSendMarksNotificationRequest(BaseModel):
     student_id: int
     examination_id: Optional[int] = None

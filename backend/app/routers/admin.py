@@ -55,6 +55,7 @@ from app.schemas import (
     PaymentCreate,
     PublishAllResultsRequest,
     ResultApprovalAction,
+    RevaluationReviewRequest,
     SettingsUpdate,
     StaffCreateRequest,
     StudentCreate,
@@ -73,6 +74,8 @@ from app.services.helpers import (
     generate_next_student_code,
     generate_unique_password,
     get_or_create_settings,
+    list_revaluations_serialized,
+    process_revaluation_review,
 )
 from app.services.notifications import (
     build_direct_links,
@@ -2836,6 +2839,31 @@ def admin_download_confidential_question_paper_pdf(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="AK_ADMIN_CONFIDENTIAL_QP_{qp.id}.pdf"'},
+    )
+
+
+@router.get("/revaluations")
+def admin_list_revaluations(db: Session = Depends(get_db)):
+    return list_revaluations_serialized(db)
+
+
+@router.post("/revaluations/{req_id}/review")
+def admin_review_revaluation(
+    req_id: int,
+    payload: RevaluationReviewRequest,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    return process_revaluation_review(
+        db,
+        req_id=req_id,
+        action=payload.action,
+        updated_marks=payload.updated_marks,
+        reviewer_remarks=payload.reviewer_remarks,
+        send_notifications=payload.send_notifications,
+        reviewer_user=current_user,
+        request=request,
     )
 
 

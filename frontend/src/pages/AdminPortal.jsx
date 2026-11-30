@@ -39,6 +39,7 @@ import {
   Clock,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
+import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
 import api, { downloadAuthorizedFile, resolveAssetUrl } from "../api/client";
 
 const REPORT_LIST = [
@@ -150,6 +151,7 @@ export default function AdminPortal() {
   const [staffAccounts, setStaffAccounts] = useState([]);
   const [staffForm, setStaffForm] = useState({ full_name: "", username: "", phone: "", email: "", password: "" });
   const [adminPapers, setAdminPapers] = useState([]);
+  const [revals, setRevals] = useState([]);
 
   const notify = (text, type = "success") => {
     setToast({ type, text });
@@ -158,7 +160,7 @@ export default function AdminPortal() {
 
   const loadAll = async () => {
     try {
-      const [dRes, sRes, tRes, cRes, subRes, exRes, apRes, anRes, nRes, setRes, fRes, salRes, stfRes, qpRes] = await Promise.all([
+      const [dRes, sRes, tRes, cRes, subRes, exRes, apRes, anRes, nRes, setRes, fRes, salRes, stfRes, qpRes, rvRes] = await Promise.all([
         api.get("/api/admin/dashboard"),
         api.get("/api/admin/students"),
         api.get("/api/admin/teachers"),
@@ -173,6 +175,7 @@ export default function AdminPortal() {
         api.get("/api/admin/salaries").catch(() => ({ data: { teachers: [], payouts: [] } })),
         api.get("/api/admin/staff").catch(() => ({ data: [] })),
         api.get("/api/admin/question-papers").catch(() => ({ data: [] })),
+        api.get("/api/admin/revaluations").catch(() => ({ data: [] })),
       ]);
       setDash(dRes.data);
       setStudents(sRes.data);
@@ -188,6 +191,7 @@ export default function AdminPortal() {
       setSalaryData(salRes.data || { teachers: [], payouts: [] });
       setStaffAccounts(stfRes.data || []);
       setAdminPapers(qpRes.data || []);
+      setRevals(rvRes.data || []);
     } catch (e) {
       notify(e.response?.data?.detail || "Error loading admin data", "error");
     }
@@ -1804,6 +1808,8 @@ export default function AdminPortal() {
               </div>
             ))
           )}
+
+          <RevaluationReviewPanel revals={revals} apiPrefix="/api/admin" onReviewed={loadAll} notify={notify} />
         </div>
       )}
 

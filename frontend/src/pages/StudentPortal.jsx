@@ -9,6 +9,7 @@ import {
   Laptop,
   Download,
   Clock,
+  RefreshCw,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
 import MarksCardModal from "../components/MarksCardModal";
@@ -21,6 +22,14 @@ export default function StudentPortal() {
   const [exams, setExams] = useState([]);
   const [results, setResults] = useState([]);
   const [tests, setTests] = useState([]);
+  const [revals, setRevals] = useState([]);
+  const [revalForm, setRevalForm] = useState({
+    examination_id: "",
+    subject_id: "",
+    request_type: "REVALUATION",
+    expected_marks: "",
+    reason: "",
+  });
   const [activeMarksCard, setActiveMarksCard] = useState(null);
 
   // Online Test Runner state
@@ -33,18 +42,28 @@ export default function StudentPortal() {
 
   const loadAll = async () => {
     try {
-      const [d, a, e, r, t] = await Promise.all([
+      const [d, a, e, r, t, rv] = await Promise.all([
         api.get("/api/student/dashboard"),
         api.get("/api/student/attendance"),
         api.get("/api/student/examinations"),
         api.get("/api/student/results"),
         api.get("/api/student/tests"),
+        api.get("/api/student/revaluations").catch(() => ({ data: [] })),
       ]);
       setDash(d.data);
       setAttendance(a.data);
       setExams(e.data);
-      setResults(r.data);
+      const resList = r.data || [];
+      setResults(resList);
       setTests(t.data);
+      setRevals(rv.data || []);
+      if (resList.length && !revalForm.examination_id) {
+        setRevalForm((prev) => ({
+          ...prev,
+          examination_id: String(resList[0].examination_id),
+          subject_id: resList[0].subjects?.[0]?.subject_id ? String(resList[0].subjects[0].subject_id) : "",
+        }));
+      }
     } catch {}
   };
 
@@ -96,6 +115,7 @@ export default function StudentPortal() {
     { id: "exams", label: "Exam Timetable", icon: Calendar },
     { id: "tests", label: "Practice Tests", icon: Laptop },
     { id: "results", label: "Published Results", icon: Award },
+    { id: "revaluations", label: "Re-Entry / Revaluation", icon: RefreshCw, badge: revals.length },
     { id: "attendance", label: "Attendance & Absent Dates", icon: ClipboardCheck },
   ];
 
@@ -405,10 +425,164 @@ export default function StudentPortal() {
                   >
                     <Download className="w-4 h-4" /> Download PDF
                   </button>
+                  <button
+                    onClick={() => {
+                      setRevalForm({
+                        examination_id: String(res.examination_id),
+                        subject_id: res.subjects?.[0]?.subject_id ? String(res.subjects[0].subject_id) : "",
+                        request_type: "REVALUATION",
+                        expected_marks: "",
+                        reason: "",
+                      });
+                      setTab("revaluations");
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-500 text-amber-800 bg-amber-50 text-xs font-bold"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" /> Re-Entry / Revaluation
+                  </button>
                 </div>
               </div>
             ))
           )}
+        </div>
+      )}
+
+      {/* RE-ENTRY & REVALUATION REQUESTS */}
+      {tab === "revaluations" && (
+        <div className="space-y-6">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              try {
+                const examObj = results.find((x) => String(x.examination_id) === String(revalForm.examination_id));
+                const subjObj = (examObj?.subjects || []).find((s) => String(s.subject_id) === String(revalForm.subject_id));
+                const res = await api.post("/api/student/revaluations", {
+                  examination_id: Number(revalForm.examination_id),
+                  subject_id: revalForm.subject_id ? Number(revalForm.subject_id) : null,
+                  subject_name: subjObj?.subject || null,
+                  request_type: revalForm.request_type,
+                  expected_marks: revalForm.expected_marks !== "" ? Number(revalForm.expected_marks) : null,
+                  reason: revalForm.reason.trim(),
+                });
+                setToast(res.data.message);
+                setRevalForm({ ...revalForm, expected_marks: "", reason: "" });
+                loadAll();
+              } catch (err) {
+                setToast(err.response?.data?.detail || "Could not submit request.");
+              }
+            }}
+            className="bg-white rounded-2xl p-5 shadow-sm border space-y-4"
+          >
+            <div>
+              <h3 className="font-bold text-navy-900 text-lg">Raise Marks Re-Entry / Revaluation Request</h3>
+              <p className="text-xs text-slate-500">Request answer script revaluation or marks re-entry / re-totalling for any published examination.</p>
+            </div>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-sm">
+              <select
+                required
+                value={revalForm.examination_id}
+                onChange={(e) => {
+                  const ex = results.find((x) => String(x.examination_id) === String(e.target.value));
+                  setRevalForm({
+                    ...revalForm,
+                    examination_id: e.target.value,
+                    subject_id: ex?.subjects?.[0]?.subject_id ? String(ex.subjects[0].subject_id) : "",
+                  });
+                }}
+                className="rounded-lg border px-3 py-2"
+              >
+                <option value="">Select Published Exam</option>
+                {results.map((r) => (
+                  <option key={r.examination_id} value={r.examination_id}>{r.examination_name}</option>
+                ))}
+              </select>
+
+              <select
+                value={revalForm.subject_id}
+                onChange={(e) => setRevalForm({ ...revalForm, subject_id: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              >
+                <option value="">All / Select Subject</option>
+                {(results.find((r) => String(r.examination_id) === String(revalForm.examination_id))?.subjects || []).map((s, idx) => (
+                  <option key={s.subject_id || idx} value={s.subject_id || ""}>
+                    {s.subject} ({s.marks_obtained}/{s.max_marks})
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={revalForm.request_type}
+                onChange={(e) => setRevalForm({ ...revalForm, request_type: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              >
+                <option value="REVALUATION">Paper Revaluation</option>
+                <option value="RE_ENTRY">Marks Re-Entry / Re-Totalling</option>
+              </select>
+
+              <input
+                type="number"
+                min="0"
+                step="0.5"
+                placeholder="Expected Marks (optional)"
+                value={revalForm.expected_marks}
+                onChange={(e) => setRevalForm({ ...revalForm, expected_marks: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              />
+
+              <textarea
+                required
+                rows={2}
+                placeholder="Describe question numbers / totalling issue / revaluation reason *"
+                value={revalForm.reason}
+                onChange={(e) => setRevalForm({ ...revalForm, reason: e.target.value })}
+                className="sm:col-span-2 lg:col-span-4 rounded-lg border px-3 py-2"
+              />
+            </div>
+            <button type="submit" disabled={!results.length} className="px-6 py-2.5 rounded-xl bg-navy-900 hover:bg-royal-600 text-white text-sm font-bold disabled:opacity-50">
+              Submit Re-Entry / Revaluation Request
+            </button>
+          </form>
+
+          <div className="bg-white rounded-2xl p-5 shadow-sm border overflow-x-auto">
+            <h3 className="font-bold text-navy-900 text-base mb-3">My Revaluation &amp; Re-Entry History</h3>
+            <table className="w-full text-xs">
+              <thead className="bg-navy-900 text-white">
+                <tr>
+                  <th className="p-2.5 text-left">Exam &amp; Subject</th>
+                  <th className="p-2.5 text-center">Type</th>
+                  <th className="p-2.5 text-center">Current / Expected</th>
+                  <th className="p-2.5 text-left">Reason &amp; Remarks</th>
+                  <th className="p-2.5 text-center">Status / Updated Marks</th>
+                </tr>
+              </thead>
+              <tbody>
+                {revals.map((rv) => (
+                  <tr key={rv.id} className="border-t">
+                    <td className="p-2.5">
+                      <div className="font-bold text-navy-900">{rv.exam_name}</div>
+                      <div className="text-slate-600">{rv.subject_name}</div>
+                    </td>
+                    <td className="p-2.5 text-center font-semibold">{rv.request_type.replace("_", " ")}</td>
+                    <td className="p-2.5 text-center">{rv.current_marks ?? "-"} / {rv.expected_marks ?? "-"}</td>
+                    <td className="p-2.5">
+                      <div>{rv.reason}</div>
+                      {rv.reviewer_remarks && <div className="text-emerald-700 font-semibold mt-0.5">Reviewer: {rv.reviewer_remarks}</div>}
+                    </td>
+                    <td className="p-2.5 text-center">
+                      <span className={`px-2 py-0.5 rounded-full font-bold text-[10px] ${
+                        rv.status === "APPROVED" ? "bg-emerald-100 text-emerald-800" : rv.status === "REJECTED" ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-800"
+                      }`}>
+                        {rv.status}{rv.updated_marks != null ? ` • Updated: ${rv.updated_marks}` : ""}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+                {revals.length === 0 && (
+                  <tr><td colSpan={5} className="p-6 text-center text-slate-500">No revaluation or re-entry requests raised yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
         </div>
       )}
 

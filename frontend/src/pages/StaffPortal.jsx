@@ -11,6 +11,7 @@ import {
   Search,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
+import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
 import api, { downloadAuthorizedFile } from "../api/client";
 
 export default function StaffPortal() {
@@ -23,6 +24,7 @@ export default function StaffPortal() {
   const [papers, setPapers] = useState([]);
   const [feeData, setFeeData] = useState({ students: [], collections: [] });
   const [resultRows, setResultRows] = useState([]);
+  const [revals, setRevals] = useState([]);
   const [toast, setToast] = useState({ type: "", text: "" });
   const [studentQuery, setStudentQuery] = useState("");
   const [quickStudentId, setQuickStudentId] = useState("");
@@ -73,7 +75,7 @@ export default function StaffPortal() {
         console.error(err);
         return { data: fallback };
       });
-      const [dRes, clsRes, stRes, exRes, qpRes, feeRes, sumRes] = await Promise.all([
+      const [dRes, clsRes, stRes, exRes, qpRes, feeRes, sumRes, rvRes] = await Promise.all([
         safe(api.get("/api/staff/dashboard"), null),
         safe(api.get("/api/staff/classes"), { classes: [], subjects: [] }),
         safe(api.get("/api/staff/students"), []),
@@ -81,6 +83,7 @@ export default function StaffPortal() {
         safe(api.get("/api/staff/question-papers"), []),
         safe(api.get("/api/staff/fees/collections"), { students: [], collections: [] }),
         safe(api.get("/api/staff/results-summary?include_pending=true"), { rows: [] }),
+        safe(api.get("/api/staff/revaluations"), []),
       ]);
       if (dRes.data) setDash(dRes.data);
       const clsList = clsRes.data?.classes || [];
@@ -93,6 +96,7 @@ export default function StaffPortal() {
       setPapers(qpRes.data || []);
       setFeeData(feeRes.data || { students: [], collections: [] });
       setResultRows(sumRes.data?.rows || []);
+      setRevals(rvRes.data || []);
       if (clsList.length && !matrixCfg.class_id) {
         const firstPopulated = clsList.find((c) => Number(c.student_count || 0) > 0) || clsList[0];
         setMatrixCfg((prev) => ({ ...prev, class_id: String(firstPopulated.id) }));
@@ -255,6 +259,7 @@ export default function StaffPortal() {
     { id: "dashboard", label: "Office Overview", icon: LayoutDashboard },
     { id: "students", label: "Students Directory", icon: Users, badge: students.length },
     { id: "marks", label: "Marks & Result Sheet", icon: FileEdit },
+    { id: "revaluations", label: "Re-Entry / Revaluation", icon: Search, badge: revals.filter((r) => r.status === "PENDING").length },
     { id: "papers", label: "Confidential QP PDFs", icon: ShieldCheck, badge: papers.length },
     { id: "fees", label: "Fee Entry & Receipts", icon: IndianRupee },
   ];
@@ -852,6 +857,11 @@ export default function StaffPortal() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* RE-ENTRY & REVALUATION REQUESTS */}
+      {tab === "revaluations" && (
+        <RevaluationReviewPanel revals={revals} apiPrefix="/api/staff" onReviewed={loadAll} notify={notify} />
       )}
 
       {/* CONFIDENTIAL QUESTION PAPERS */}

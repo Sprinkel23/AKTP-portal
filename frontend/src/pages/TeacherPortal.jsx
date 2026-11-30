@@ -17,6 +17,7 @@ import {
   Landmark,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
+import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
 import api, { downloadAuthorizedFile } from "../api/client";
 
 const QUESTION_TYPES = [
@@ -166,6 +167,7 @@ export default function TeacherPortal() {
     parent_password: "",
   });
   const [credsModal, setCredsModal] = useState(null);
+  const [revals, setRevals] = useState([]);
 
   const notify = (text, type = "success") => {
     setToast({ type, text });
@@ -174,7 +176,7 @@ export default function TeacherPortal() {
 
   const loadAll = async () => {
     try {
-      const [dRes, clsRes, sRes, exRes, qpRes, attHistRes, atmpRes, feeRes, salRes] = await Promise.all([
+      const [dRes, clsRes, sRes, exRes, qpRes, attHistRes, atmpRes, feeRes, salRes, rvRes] = await Promise.all([
         api.get("/api/teacher/dashboard"),
         api.get("/api/teacher/classes"),
         api.get("/api/teacher/students"),
@@ -184,6 +186,7 @@ export default function TeacherPortal() {
         api.get("/api/teacher/test-attempts"),
         api.get("/api/teacher/fees/collections").catch(() => ({ data: { students: [], collections: [] } })),
         api.get("/api/teacher/salary").catch(() => ({ data: { bank_details: {}, payouts: [] } })),
+        api.get("/api/teacher/revaluations").catch(() => ({ data: [] })),
       ]);
       setDash(dRes.data);
       const loadedClasses = clsRes.data.classes || [];
@@ -196,6 +199,7 @@ export default function TeacherPortal() {
       setAttempts(atmpRes.data);
       setFeeData(feeRes.data || { students: [], collections: [] });
       setSalaryData(salRes.data || { bank_details: {}, payouts: [] });
+      setRevals(rvRes.data || []);
       if (salRes.data?.bank_details) {
         setBankForm((prev) => ({ ...prev, ...salRes.data.bank_details }));
       }
@@ -1559,6 +1563,8 @@ export default function TeacherPortal() {
               </>
             )}
           </div>
+
+          <RevaluationReviewPanel revals={revals} apiPrefix="/api/teacher" onReviewed={loadAll} notify={notify} />
         </div>
       )}
 
