@@ -5,10 +5,12 @@ import HomePage from "./pages/HomePage";
 import PortalHomePage from "./pages/PortalHomePage";
 import AdminPortal from "./pages/AdminPortal";
 import TeacherPortal from "./pages/TeacherPortal";
+import StaffPortal from "./pages/StaffPortal";
 import StudentPortal from "./pages/StudentPortal";
 import ParentPortal from "./pages/ParentPortal";
 import VerifyMarksPage from "./pages/VerifyMarksPage";
 import ResultPortalPage from "./pages/ResultPortalPage";
+import EnquiryChatbotPage from "./pages/EnquiryChatbotPage";
 import AIChatWidget from "./components/AIChatWidget";
 
 function ProtectedRoute({ allowedRole, children }) {
@@ -38,6 +40,7 @@ export default function App() {
           <Route path="/website" element={<HomePage />} />
           <Route path="/verify" element={<VerifyMarksPage />} />
           <Route path="/results" element={<ResultPortalPage />} />
+          <Route path="/enquiry" element={<EnquiryChatbotPage />} />
           <Route path="/login" element={<PortalHomePage />} />
           <Route path="/login/:role" element={<PortalHomePage />} />
           <Route
@@ -45,6 +48,14 @@ export default function App() {
             element={
               <ProtectedRoute allowedRole="admin">
                 <AdminPortal />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/staff/*"
+            element={
+              <ProtectedRoute allowedRole="staff">
+                <StaffPortal />
               </ProtectedRoute>
             }
           />

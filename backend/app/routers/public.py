@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.config import GEMINI_API_KEY
 from app.database import get_db
-from app.models import Announcement, Attendance, Examination, Fee, Mark, OtpCode, Parent, Payment, ResultApproval, SchoolClass, Student, Subject, Teacher, TeacherSalaryPayout, User
+from app.models import Announcement, Attendance, Examination, Fee, Mark, OtpCode, Parent, Payment, QuestionPaper, ResultApproval, SchoolClass, Student, Subject, Teacher, TeacherSalaryPayout, User
 from app.schemas import (
     AiAssistantRequest,
     ContactInquiryRequest,
@@ -19,7 +19,7 @@ from app.schemas import (
 from app.security import create_signed_payload, decode_signed_payload, get_optional_user, log_audit
 from app.services.helpers import compute_class_rank, compute_grade, get_or_create_settings
 from app.services.notifications import build_direct_links, send_notification
-from app.services.pdf_generator import generate_fee_receipt_pdf, generate_marks_card_pdf, generate_salary_slip_pdf, number_to_words, result_division
+from app.services.pdf_generator import _doc_signature_hash, generate_fee_receipt_pdf, generate_marks_card_pdf, generate_salary_slip_pdf, number_to_words, result_division
 
 router = APIRouter(prefix="/api/public", tags=["Public"])
 
@@ -666,6 +666,40 @@ def download_public_salary_slip_pdf(token: str = Query(...), db: Session = Depen
     )
 
 
+@router.get("/verify-question-paper")
+def verify_question_paper_qr(
+    qp: int = Query(..., description="Question Paper ID"),
+    code: Optional[str] = Query(None, description="Verification Hash Code"),
+    db: Session = Depends(get_db),
+):
+    paper = db.query(QuestionPaper).filter(QuestionPaper.id == qp).first()
+    if not paper:
+        raise HTTPException(status_code=404, detail="Question Paper ID not found or invalid verification QR code.")
+    expected_hash = _doc_signature_hash(f"AKQP-{paper.id}|{paper.title}|{float(paper.total_marks)}")
+    if code and code.strip().upper() != expected_hash.upper():
+        raise HTTPException(status_code=400, detail="Verification hash code does not match official Question Paper record.")
+    settings = get_or_create_settings(db)
+    t_obj = db.query(Teacher).filter(Teacher.id == paper.teacher_id).first() if paper.teacher_id else None
+    ist_submitted = paper.created_at.strftime("%d %b %Y %I:%M %p UTC")
+    return {
+        "verified": True,
+        "paper_code": f"AKQP-{paper.id}",
+        "title": paper.title,
+        "class_name": f"{paper.school_class.name} ({paper.school_class.section})" if paper.school_class else "",
+        "subject_name": paper.subject.name if paper.subject else "",
+        "exam_name": paper.examination.name if paper.examination else paper.title,
+        "teacher_name": t_obj.teacher_name if t_obj else "Faculty",
+        "duration_minutes": paper.duration_minutes,
+        "total_marks": float(paper.total_marks),
+        "question_count": len(paper.questions),
+        "submitted_at": paper.created_at.isoformat(),
+        "submitted_at_label": ist_submitted,
+        "signature_hash": expected_hash,
+        "tuition_name": settings.tuition_name,
+        "director_name": settings.director_name,
+    }
+
+
 @router.post("/ai-assistant")
 def ak_ai_assistant(
     payload: AiAssistantRequest,
@@ -675,10 +709,21 @@ def ak_ai_assistant(
     settings = get_or_create_settings(db)
     q_text = payload.message.strip()
     q_lower = q_text.lower()
+    req_lang = (payload.language or "auto").strip().lower()
+    has_kannada_script = any("\u0c80" <= ch <= "\u0cff" for ch in q_text)
+    if req_lang == "auto":
+        if has_kannada_script or "kannada" in q_lower or "ಕನ್ನಡ" in q_text:
+            target_lang = "kn"
+        elif any(w in q_lower for w in ["both", "bilingual", "english and kannada"]):
+            target_lang = "both"
+        else:
+            target_lang = "both"
+    else:
+        target_lang = req_lang if req_lang in {"en", "kn", "both"} else "both"
 
     context_lines = [
         f"Institution: {settings.tuition_name} ({settings.tagline}), Director: {settings.director_name}, Phone: {settings.phone}, Email: {settings.email}, Academic Year: {settings.academic_year_label}.",
-        "Portal URL: https://aktp-portal.netlify.app | Public Result Lookup (Register No./OTP + Captcha): https://aktp-portal.netlify.app/results",
+        "Portal Modules: Public Results (`/results` using AK Reg No e.g. AK001A + Captcha OR Registered Mobile OTP), Student Portal (`/student`), Parent Portal (`/parent` via phone), Teacher Portal (`/teacher`), Staff Portal (`/staff` for marks entry, result sheet preparation, fee receipt entry/SMS, confidential QP downloads), Admin Portal (`/admin`), Verification (`/verify`), Bilingual Enquiry (`/enquiry`).",
     ]
     user_summary = ""
     if current_user and current_user.role:
@@ -713,19 +758,26 @@ def ak_ai_assistant(
         ex_list = "; ".join(f"{e.name} ({e.school_class.name if e.school_class else ''}: {e.start_date} to {e.end_date})" for e in upcoming)
         context_lines.append(f"Upcoming published examinations: {ex_list}.")
 
-    if GEMINI_API_KEY:
+    api_key = getattr(settings, "gemini_api_key", None) or GEMINI_API_KEY
+    lang_directive = {
+        "en": "Respond in clear, polite English.",
+        "kn": "Respond clearly in natural Kannada (ಕನ್ನಡ script).",
+        "both": "Respond clearly in BOTH English AND Kannada (ಕನ್ನಡ) with two short labeled sections: 'English:' and 'ಕನ್ನಡ:'.",
+    }[target_lang]
+
+    if api_key:
         try:
             sys_prompt = (
-                "You are AKTP AI Academic Assistant for AK Tuition (Director: G. Akash, B.E.). "
-                "Answer concisely, accurately, and politely using ONLY the provided institutional/database context for AK Tuition data, "
-                "plus clear academic explanations for school subjects (Maths, Science, English, Social Studies, CS, Hindi Classes 1-10).\n\n"
+                f"You are AKTP AI Enquiry & Academic Assistant for {settings.tuition_name} (Director: {settings.director_name}). "
+                f"{lang_directive} "
+                "Answer portal enquiries (results, attendance, admissions, fees/receipts, staff/teacher/student login, timetables, contact) using ONLY the verified context below, plus concise academic help for Classes 1-10.\n\n"
                 + "\n".join(context_lines)
             )
             r = httpx.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}",
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
                 json={
                     "contents": [{"role": "user", "parts": [{"text": f"{sys_prompt}\n\nUser question: {q_text}"}]}],
-                    "generationConfig": {"temperature": 0.4, "maxOutputTokens": 450},
+                    "generationConfig": {"temperature": 0.4, "maxOutputTokens": 650},
                 },
                 timeout=12.0,
             )
@@ -734,51 +786,77 @@ def ak_ai_assistant(
                 parts = cands[0].get("content", {}).get("parts", []) if cands else []
                 txt = "".join(p.get("text", "") for p in parts).strip()
                 if txt:
-                    return {"reply": txt, "mode": "GEMINI_LIVE"}
+                    return {"reply": txt, "mode": "GEMINI_LIVE", "language": target_lang}
         except Exception:
             pass
 
-    # Deterministic grounded fallback assistant (zero external key required)
-    if any(w in q_lower for w in ["result", "mark", "marks card", "rank", "download", "score"]):
-        base = "You can view & download your digitally signed AK Tuition Statement of Marks anytime at **/results** (enter your Register No. like `AK001` or `AK001A` + Captcha, OR verify via Registered Mobile OTP + Captcha)."
-        if user_summary:
-            base = f"Here is your live academic summary:\n{user_summary}\n\n{base}"
-        return {"reply": base, "mode": "AKTP_GROUNDED"}
+    def _fmt_reply(en_text: str, kn_text: str) -> dict:
+        if target_lang == "en":
+            out = en_text
+        elif target_lang == "kn":
+            out = kn_text
+        else:
+            out = f"**English:**\n{en_text}\n\n**ಕನ್ನಡ:**\n{kn_text}"
+        return {"reply": out, "mode": "AKTP_GROUNDED", "language": target_lang}
 
-    if any(w in q_lower for w in ["attend", "absent", "present"]):
+    if any(w in q_lower for w in ["result", "mark", "marks card", "rank", "download", "score"]) or any(w in q_text for w in ["ಫಲಿತಾಂಶ", "ಅಂಕ", "ರಿಸಲ್ಟ್"]):
+        en = "View & download your digitally signed AK Tuition Marks Card at **/results** using your Register No. (`AK001A`) + Captcha, OR Registered Mobile OTP + Captcha. Results stay active for 15 days after declaration."
+        kn = "ನಿಮ್ಮ ಅಧಿಕೃತ ಸಹಿ ಮಾಡಿದ AK Tuition ಅಂಕಪಟ್ಟಿಯನ್ನು **/results** ಪುಟದಲ್ಲಿ ನೋಂದಣಿ ಸಂಖ್ಯೆ (`AK001A`) + ಕ್ಯಾಪ್ಚಾ ಅಥವಾ ನೋಂದಾಯಿತ ಮೊಬೈಲ್ OTP + ಕ್ಯಾಪ್ಚಾ ಮೂಲಕ ಡೌನ್‌ಲೋಡ್ ಮಾಡಬಹುದು. ಫಲಿತಾಂಶ ಪ್ರಕಟವಾದ 15 ದಿನಗಳವರೆಗೆ ಲಭ್ಯವಿರುತ್ತದೆ."
         if user_summary:
-            return {"reply": user_summary, "mode": "AKTP_GROUNDED"}
-        return {
-            "reply": "Students and Parents can view overall Attendance % and exact **Absent-only dates** inside the Student Portal or Parent Portal (Parent login uses registered phone number only). Whenever a teacher marks a student absent, an instant WhatsApp/SMS alert is prepared for the registered number.",
-            "mode": "AKTP_GROUNDED",
-        }
+            en = f"{user_summary}\n\n{en}"
+        return _fmt_reply(en, kn)
 
-    if any(w in q_lower for w in ["exam", "timetable", "schedule", "date"]):
+    if any(w in q_lower for w in ["fee", "receipt", "pay", "payment"]) or any(w in q_text for w in ["ಶುಲ್ಕ", "ಫೀಸ್", "ರಸೀದಿ"]):
+        en = "Student fee payments are collected by Staff or Teachers, verified on the portal, and official PDF Fee Receipts with verification QR codes are sent directly to your registered WhatsApp / SMS number."
+        kn = "ವಿದ್ಯಾರ್ಥಿಗಳ ಶುಲ್ಕವನ್ನು ಸಿಬ್ಬಂದಿ (Staff) ಅಥವಾ ಶಿಕ್ಷಕರು ದಾಖಲಿಸುತ್ತಾರೆ ಮತ್ತು ಅಧಿಕೃತ PDF ಶುಲ್ಕ ರಸೀದಿಯನ್ನು ನೋಂದಾಯಿತ WhatsApp / SMS ಸಂಖ್ಯೆಗೆ ನೇರವಾಗಿ ಕಳುಹಿಸಲಾಗುತ್ತದೆ."
+        return _fmt_reply(en, kn)
+
+    if any(w in q_lower for w in ["attend", "absent", "present"]) or any(w in q_text for w in ["ಹಾಜರಾತಿ", "ಗೈರು"]):
+        en = user_summary or "Students and Parents can view Attendance % and Absent-only dates inside the Student Portal or Parent Portal (Parent login uses phone number). Absent alerts are sent directly to registered numbers."
+        kn = "ವಿದ್ಯಾರ್ಥಿಗಳು ಮತ್ತು ಪೋಷಕರು Student ಅಥವಾ Parent ಪೋರ್ಟಲ್‌ನಲ್ಲಿ ಹಾಜರಾತಿ ಶೇಕಡಾವಾರು ಮತ್ತು ಗೈರು ಹಾಜರಾದ ದಿನಾಂಕಗಳನ್ನು ನೋಡಬಹುದು. ವಿದ್ಯಾರ್ಥಿ ಗೈರುಹಾಜರಾದರೆ ನೋಂದಾಯಿತ ಸಂಖ್ಯೆಗೆ ತಕ್ಷಣ ಸಂದೇಶ ಕಳುಹಿಸಲಾಗುತ್ತದೆ."
+        return _fmt_reply(en, kn)
+
+    if any(w in q_lower for w in ["exam", "timetable", "schedule", "date", "question"]) or any(w in q_text for w in ["ಪರೀಕ್ಷೆ", "ವೇಳಾಪಟ್ಟಿ", "ಪ್ರಶ್ನೆಪತ್ರಿಕೆ"]):
         if upcoming:
-            lines = "\n".join(f"- **{e.name}** ({e.school_class.name if e.school_class else ''}): {e.start_date} to {e.end_date}" for e in upcoming)
-            return {"reply": f"Upcoming published examinations:\n{lines}", "mode": "AKTP_GROUNDED"}
-        return {"reply": "No upcoming examination timetables are currently published. Check back in the Exam Timetables section or Notices.", "mode": "AKTP_GROUNDED"}
+            ex_lines = "\n".join(f"- **{e.name}** ({e.school_class.name if e.school_class else ''}): {e.start_date} to {e.end_date}" for e in upcoming)
+            en = f"Upcoming published examinations:\n{ex_lines}"
+            kn = f"ಮುಂಬರುವ ಪ್ರಕಟಿತ ಪರೀಕ್ಷಾ ವೇಳಾಪಟ್ಟಿ:\n{ex_lines}"
+        else:
+            en = "No upcoming examination timetables are currently published. Check the Notices or Exam Timetables section."
+            kn = "ಪ್ರಸ್ತುತ ಯಾವುದೇ ಹೊಸ ಪರೀಕ್ಷಾ ವೇಳಾಪಟ್ಟಿ ಪ್ರಕಟವಾಗಿಲ್ಲ. ದಯವಿಟ್ಟು ಪ್ರಕಟಣೆಗಳು (Notices) ವಿಭಾಗವನ್ನು ಪರಿಶೀಲಿಸಿ."
+        return _fmt_reply(en, kn)
 
-    if any(w in q_lower for w in ["contact", "phone", "director", "akash", "email", "address"]):
-        return {
-            "reply": f"**{settings.tuition_name}** is directed by **{settings.director_name}** ({settings.director_designation}). Phone: **{settings.phone}** • Email: **{settings.email}** • Address: {settings.address}.",
-            "mode": "AKTP_GROUNDED",
-        }
+    if any(w in q_lower for w in ["contact", "phone", "director", "akash", "email", "address", "admission", "join"]) or any(w in q_text for w in ["ಸಂಪರ್ಕ", "ಪ್ರವೇಶ", "ದಾಖಲಾತಿ", "ಫೋನ್"]):
+        en = f"**{settings.tuition_name}** (Classes 1–10) is led by **{settings.director_name}** ({settings.director_designation}). Phone: **{settings.phone}** • Email: **{settings.email}** • Address: {settings.address}."
+        kn = f"**{settings.tuition_name}** (1 ರಿಂದ 10ನೇ ತರಗತಿ) ಸಂಸ್ಥೆಯ ನಿರ್ದೇಶಕರು **{settings.director_name}**. ಸಂಪರ್ಕ ಸಂಖ್ಯೆ: **{settings.phone}** • ಇಮೇಲ್: **{settings.email}** • ವಿಳಾಸ: {settings.address}."
+        return _fmt_reply(en, kn)
 
-    if any(w in q_lower for w in ["signup", "sign up", "register", "login", "password", "otp"]):
-        return {
-            "reply": "**How AKTP Portal Access Works:**\n- **Results Without Login:** Open **/results** with your AK Register No. (e.g. `AK001A`) + Captcha or Mobile + OTP.\n- **New Student Sign Up:** Use the *New Student Sign Up* tab on the home page with your Name, Class & Mobile Number to auto-create your ID & Password.\n- **Parents:** Enter your registered phone number only on the Parent tab.\n- **Teachers:** Sign in with your access key or Registered Mobile + OTP.",
-            "mode": "AKTP_GROUNDED",
-        }
+    if any(w in q_lower for w in ["signup", "sign up", "register", "login", "password", "otp", "staff", "portal"]) or any(w in q_text for w in ["ಲಾಗಿನ್", "ಪಾಸ್‌ವರ್ಡ್", "ನೋಂದಣಿ"]):
+        en = (
+            "**AKTP Portal Access Guide:**\n"
+            "• **Results (`/results`):** AK Reg No (`AK001A`) + Captcha or Mobile OTP.\n"
+            "• **Student Sign Up:** Use *New Student Sign Up* with Name, Class & Phone to get instant login credentials.\n"
+            "• **Parent:** Login with your registered phone number.\n"
+            "• **Staff / Teacher / Admin:** Use Staff, Teacher, or Administrator tabs on the portal."
+        )
+        kn = (
+            "**AKTP ಪೋರ್ಟಲ್ ಬಳಕೆ ಮಾರ್ಗದರ್ಶಿ:**\n"
+            "• **ಫಲಿತಾಂಶ (`/results`):** ನೋಂದಣಿ ಸಂಖ್ಯೆ (`AK001A`) + ಕ್ಯಾಪ್ಚಾ ಅಥವಾ ಮೊಬೈಲ್ OTP ಮೂಲಕ.\n"
+            "• **ಹೊಸ ವಿದ್ಯಾರ್ಥಿ ನೋಂದಣಿ:** ಹೆಸರು, ತರಗತಿ ಮತ್ತು ಮೊಬೈಲ್ ಸಂಖ್ಯೆಯೊಂದಿಗೆ ತಕ್ಷಣ ಲಾಗಿನ್ ಐಡಿ ಪಡೆಯಿರಿ.\n"
+            "• **ಪೋಷಕರು:** ನೋಂದಾಯಿತ ಫೋನ್ ಸಂಖ್ಯೆಯಿಂದ ನೇರವಾಗಿ ಲಾಗಿನ್ ಆಗಬಹುದು.\n"
+            "• **ಸಿಬ್ಬಂದಿ / ಶಿಕ್ಷಕರು / ನಿರ್ವಹಣೆ:** ಪೋರ್ಟಲ್‌ನ ಸಂಬಂಧಿತ ಟ್ಯಾಬ್‌ಗಳನ್ನು ಬಳಸಿ."
+        )
+        return _fmt_reply(en, kn)
 
-    return {
-        "reply": (
-            f"Hello! I'm the **AKTP AI Academic Assistant** for {settings.tuition_name}.\n"
-            "Ask me about:\n"
-            "• Checking/downloading your **Official Marks Card** (`/results`)\n"
-            "• Your **attendance %, absent dates, or class rank**\n"
-            "• **Upcoming exam timetables** & **student sign-up / OTP help**\n"
-            f"• Contacting Director **{settings.director_name}** (`{settings.phone}`)"
+    return _fmt_reply(
+        (
+            f"Welcome to **{settings.tuition_name} AI Enquiry Desk** (Classes 1–10).\n"
+            "Ask about **Results (`/results`), Fee Receipts, Attendance, Exam Timetables, New Student Sign Up, Staff/Teacher Portal**, or contact details "
+            f"(**{settings.phone}**)."
         ),
-        "mode": "AKTP_GROUNDED",
-    }
+        (
+            f"**{settings.tuition_name} AI ವಿಚಾರಣಾ ಕೇಂದ್ರಕ್ಕೆ** ಸ್ವಾಗತ (1 ರಿಂದ 10ನೇ ತರಗತಿ).\n"
+            "ನೀವು **ಫಲಿತಾಂಶ (`/results`), ಶುಲ್ಕ ರಸೀದಿ, ಹಾಜರಾತಿ, ಪರೀಕ್ಷಾ ವೇಳಾಪಟ್ಟಿ, ಹೊಸ ವಿದ್ಯಾರ್ಥಿ ನೋಂದಣಿ, ಸಿಬ್ಬಂದಿ ಪೋರ್ಟಲ್** ಅಥವಾ ಸಂಪರ್ಕ ಮಾಹಿತಿ "
+            f"(**{settings.phone}**) ಕುರಿತು ಕನ್ನಡ ಅಥವಾ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ಪ್ರಶ್ನೆಗಳನ್ನು ಕೇಳಬಹುದು."
+        ),
+    )

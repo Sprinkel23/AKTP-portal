@@ -619,6 +619,117 @@ def run_verification():
         pub_sal_pdf = client.get(f"/api/public/salary-slip/pdf?token={sal_tok}")
         assert pub_sal_pdf.status_code == 200 and pub_sal_pdf.content.startswith(b"%PDF")
 
+        # 13. Staff Portal + AI Question Paper + Per-Page QR & Confidential Non-Overlapping Watermark + Bilingual EN/KN AI Enquiry
+        staff_auth = login(client, "staff1", "Staff@123", "staff")
+        assert staff_auth["user"]["role"] == "staff" and staff_auth["user"]["staff_code"].startswith("STF-")
+
+        # Admin creates & resets a staff account
+        adm_staff_new = client.post(
+            "/api/admin/staff",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"full_name": "Kavya Staff", "username": f"staff_{run_tag}", "phone": "+919877776655"},
+        )
+        assert adm_staff_new.status_code == 200, adm_staff_new.text
+        new_stf_id = adm_staff_new.json()["id"]
+        login(client, adm_staff_new.json()["username"], adm_staff_new.json()["staff_password"], "staff")
+        adm_stf_reset = client.post(f"/api/admin/staff/{new_stf_id}/reset-credentials", headers=auth_header(admin_auth["access_token"]))
+        assert adm_stf_reset.status_code == 200
+        client.delete(f"/api/admin/staff/{new_stf_id}", headers=auth_header(admin_auth["access_token"]))  # deactivate test staff
+
+        # Teacher AI Question Paper generator from topic + chapters + syllabus_text
+        qp_marks = float(target_es["max_marks"])
+        ai_qp = client.post(
+            "/api/teacher/question-papers/ai-generate",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "class_id": class10["id"],
+                "subject_id": target_es["subject_id"],
+                "examination_id": target_ex["id"],
+                "topic": "Quadratic Equations",
+                "chapters": "Chapter 4",
+                "syllabus_text": "Standard form ax^2+bx+c=0, Factorization, Completing Square, Discriminant nature of roots",
+                "duration_minutes": 90,
+                "total_marks": qp_marks,
+            },
+        )
+        assert ai_qp.status_code == 200, ai_qp.text
+        ai_qp_data = ai_qp.json()
+        assert abs(sum(float(q["marks"]) for q in ai_qp_data["questions"]) - qp_marks) <= 0.01
+
+        # Create multi-question paper and verify submitted timestamp + per-page QR + confidential download
+        saved_ai_qp = client.post(
+            "/api/teacher/question-papers",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "title": f"AI Syllabus Paper {run_tag}",
+                "class_id": class10["id"],
+                "subject_id": target_es["subject_id"],
+                "examination_id": target_ex["id"],
+                "duration_minutes": 90,
+                "total_marks": qp_marks,
+                "watermark_text": "AK TUITION",
+                "questions": ai_qp_data["questions"],
+            },
+        )
+        assert saved_ai_qp.status_code == 200, saved_ai_qp.text
+        ai_qp_id = saved_ai_qp.json()["id"]
+
+        t_qp_list = client.get("/api/teacher/question-papers", headers=auth_header(teacher_auth["access_token"])).json()
+        matched_qp = next(p for p in t_qp_list if p["id"] == ai_qp_id)
+        assert matched_qp.get("submitted_at_label") and matched_qp.get("exam_name")
+
+        qr_qp_ver = client.get(f"/api/public/verify-question-paper?qp={ai_qp_id}")
+        assert qr_qp_ver.status_code == 200 and qr_qp_ver.json()["verified"] is True
+        assert qr_qp_ver.json()["paper_code"] == f"AKQP-{ai_qp_id}"
+
+        staff_qp_pdf = client.get(f"/api/staff/question-papers/{ai_qp_id}/pdf", headers=auth_header(staff_auth["access_token"]))
+        assert staff_qp_pdf.status_code == 200 and staff_qp_pdf.content.startswith(b"%PDF")
+        admin_qp_pdf = client.get(f"/api/admin/question-papers/{ai_qp_id}/pdf", headers=auth_header(admin_auth["access_token"]))
+        assert admin_qp_pdf.status_code == 200 and admin_qp_pdf.content.startswith(b"%PDF")
+
+        # Staff marks matrix, result sheet PDF, send marks SMS/WA, and fee receipt SMS/WA
+        stf_matrix = client.get(
+            f"/api/staff/marks/matrix?class_id={class10['id']}&examination_id={target_ex['id']}",
+            headers=auth_header(staff_auth["access_token"]),
+        )
+        assert stf_matrix.status_code == 200 and len(stf_matrix.json()["students"]) >= 1
+
+        stf_res_pdf = client.get("/api/staff/results-pdf?include_pending=true", headers=auth_header(staff_auth["access_token"]))
+        assert stf_res_pdf.status_code == 200 and stf_res_pdf.content.startswith(b"%PDF")
+
+        stf_send_marks = client.post(
+            "/api/staff/notifications/send-marks",
+            headers=auth_header(staff_auth["access_token"]),
+            json={"student_id": student_auth["user"]["student_id"], "examination_id": exam_id, "send_sms_gateway": True},
+        )
+        assert stf_send_marks.status_code == 200 and len(stf_send_marks.json()["dispatches"]) >= 1
+
+        stf_fee = client.post(
+            "/api/staff/fees/collect",
+            headers=auth_header(staff_auth["access_token"]),
+            json={
+                "student_id": student_auth["user"]["student_id"],
+                "total_fees": 8000,
+                "amount": 500,
+                "payment_mode": "CASH",
+                "reference_number": f"STF-FEE-{run_tag}",
+            },
+        )
+        assert stf_fee.status_code == 200 and stf_fee.json()["status"] == "VERIFIED", stf_fee.text
+        stf_pay_id = stf_fee.json()["id"]
+        stf_rec_pdf = client.get(f"/api/staff/fees/{stf_pay_id}/receipt-pdf", headers=auth_header(staff_auth["access_token"]))
+        assert stf_rec_pdf.status_code == 200 and stf_rec_pdf.content.startswith(b"%PDF")
+        stf_resend = client.post(f"/api/staff/fees/{stf_pay_id}/send-receipt", headers=auth_header(staff_auth["access_token"]))
+        assert stf_resend.status_code == 200 and len(stf_resend.json()["dispatches"]) >= 1
+
+        # Bilingual EN + KN AI Enquiry Portal responses
+        ai_both = client.post("/api/public/ai-assistant", json={"message": "How to check exam results?", "language": "both"})
+        assert ai_both.status_code == 200
+        assert "/results" in ai_both.json()["reply"] and any("\u0c80" <= ch <= "\u0cff" for ch in ai_both.json()["reply"])
+
+        ai_kn = client.post("/api/public/ai-assistant", json={"message": "ಫಲಿತಾಂಶ ಹೇಗೆ ನೋಡುವುದು?", "language": "auto"})
+        assert ai_kn.status_code == 200 and any("\u0c80" <= ch <= "\u0cff" for ch in ai_kn.json()["reply"])
+
         # Cleanup test student so seeded state stays tidy
         client.delete(f"/api/admin/students/{new_sid}?hard_delete=true", headers=auth_header(admin_auth["access_token"]))
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")

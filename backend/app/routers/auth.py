@@ -100,6 +100,8 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
             "parent_id": pr.id,
             "children_count": len(pr.students),
         }
+    elif role_name == "staff":
+        profile_extra = {"staff_code": f"STF-{user.id:03d}"}
 
     return {
         "access_token": token,
@@ -127,6 +129,8 @@ def get_me(current_user: User = Depends(get_current_user)):
         extra = {"teacher_id": current_user.teacher_profile.id, "teacher_code": current_user.teacher_profile.teacher_code}
     elif role_name == "parent" and current_user.parent_profile:
         extra = {"parent_id": current_user.parent_profile.id}
+    elif role_name == "staff":
+        extra = {"staff_code": f"STF-{current_user.id:03d}"}
     return {
         "id": current_user.id,
         "username": current_user.username,

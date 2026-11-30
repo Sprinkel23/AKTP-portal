@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { Link } from "react-router-dom";
 import { Bot, Send, X, Sparkles } from "lucide-react";
 import api from "../api/client";
 
@@ -60,7 +61,9 @@ export default function AIChatWidget() {
               <Sparkles className="w-4 h-4 text-[#D4AF37]" />
               <div>
                 <div className="font-bold text-sm leading-tight">AKTP AI Academic Bot</div>
-                <div className="text-[10px] text-blue-200">AK Tuition Official Assistant</div>
+                <Link to="/enquiry" onClick={() => setOpen(false)} className="text-[10px] text-[#E8C547] hover:underline font-semibold">
+                  Open Full Enquiry Portal (EN / ಕನ್ನಡ) ↗
+                </Link>
               </div>
             </div>
             <button type="button" onClick={() => setOpen(false)} className="p-1 rounded hover:bg-white/10" aria-label="Close AI assistant">

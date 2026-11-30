@@ -128,12 +128,12 @@ export default function HomePage() {
             >
               Portal Login
             </Link>
-            <a
-              href="#contact"
+            <Link
+              to="/enquiry"
               className="px-4 py-2 rounded-full bg-gold-500 hover:bg-gold-400 text-navy-950 text-sm font-bold transition shadow-sm"
             >
-              Enquire Now
-            </a>
+              Enquire AI (EN / ಕನ್ನಡ)
+            </Link>
           </div>
 
           <button

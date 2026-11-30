@@ -1,7 +1,7 @@
 import csv
 import io
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -56,6 +56,7 @@ from app.schemas import (
     PublishAllResultsRequest,
     ResultApprovalAction,
     SettingsUpdate,
+    StaffCreateRequest,
     StudentCreate,
     StudentUpdate,
     SubjectCreate,
@@ -83,8 +84,18 @@ from app.services.pdf_generator import (
     generate_branded_table_pdf,
     generate_fee_receipt_pdf,
     generate_marks_card_pdf,
+    generate_question_paper_pdf,
     generate_salary_slip_pdf,
 )
+
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+def _fmt_ist(dt: Optional[datetime]) -> str:
+    if not dt:
+        return "-"
+    aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+    return aware.astimezone(IST_TZ).strftime("%d %b %Y %I:%M %p IST")
 
 router = APIRouter(
     prefix="/api/admin",
@@ -2513,6 +2524,7 @@ def get_settings(db: Session = Depends(get_db)):
         "telegram_chat_id": getattr(s, "telegram_chat_id", None) or "",
         "has_telegram_bot_token": bool(getattr(s, "telegram_bot_token", None)),
         "auto_notify_group_on_events": bool(getattr(s, "auto_notify_group_on_events", True)),
+        "has_gemini_api_key": bool(getattr(s, "gemini_api_key", None)),
         "notification_templates": s.notification_templates,
     }
 
@@ -2522,7 +2534,7 @@ def update_settings(payload: SettingsUpdate, request: Request, current_user: Use
     s = get_or_create_settings(db)
     data = payload.model_dump(exclude_unset=True)
     for k, v in data.items():
-        if k in ("msg91_auth_key", "whatsapp_access_token", "telegram_bot_token") and (v is None or v == ""):
+        if k in ("msg91_auth_key", "whatsapp_access_token", "telegram_bot_token", "gemini_api_key") and (v is None or v == ""):
             continue
         setattr(s, k, v)
     log_audit(db, current_user.id, "UPDATE_SETTINGS", "institution_settings", str(s.id), {"keys": list(data.keys())}, request)
@@ -2558,6 +2570,185 @@ async def upload_official_logo(file: UploadFile = File(...), current_user: User 
     log_audit(db, current_user.id, "UPLOAD_LOGO", "institution_settings", str(s.id))
     db.commit()
     return {"logo_path": s.logo_path}
+
+
+# ---------------- STAFF ACCOUNTS MANAGEMENT ----------------
+
+@router.get("/staff")
+def list_staff_accounts(db: Session = Depends(get_db)):
+    role = db.query(Role).filter(Role.name == "staff").first()
+    if not role:
+        return []
+    users = db.query(User).filter(User.role_id == role.id).order_by(User.id.asc()).all()
+    return [
+        {
+            "id": u.id,
+            "staff_code": f"STF-{u.id:03d}",
+            "full_name": u.full_name,
+            "username": u.username,
+            "phone": u.phone,
+            "email": u.email,
+            "is_active": u.is_active,
+            "created_at": u.created_at.isoformat() if u.created_at else None,
+        }
+        for u in users
+    ]
+
+
+@router.post("/staff")
+def create_staff_account(
+    payload: StaffCreateRequest,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    uname = payload.username.strip().lower()
+    if db.query(User).filter(func.lower(User.username) == uname).first():
+        raise HTTPException(status_code=400, detail="Username is already taken.")
+    role = db.query(Role).filter(Role.name == "staff").first()
+    if not role:
+        role = Role(name="staff", description="AK Tuition office & academic staff account")
+        db.add(role)
+        db.flush()
+    pwd = (payload.password or "").strip() or generate_unique_password("ST")
+    u = User(
+        role_id=role.id,
+        username=uname,
+        full_name=payload.full_name.strip(),
+        phone=payload.phone.strip(),
+        email=(payload.email or "").strip() or None,
+        password_hash=hash_password(pwd),
+        is_active=True,
+    )
+    db.add(u)
+    db.flush()
+    log_audit(db, current_user.id, "CREATE_STAFF", "user", str(u.id), {"username": uname}, request)
+    db.commit()
+    return {
+        "id": u.id,
+        "staff_code": f"STF-{u.id:03d}",
+        "full_name": u.full_name,
+        "username": u.username,
+        "staff_password": pwd,
+    }
+
+
+@router.post("/staff/{user_id}/reset-credentials")
+def reset_staff_credentials(
+    user_id: int,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    role = db.query(Role).filter(Role.name == "staff").first()
+    u = db.query(User).filter(User.id == user_id, User.role_id == (role.id if role else -1)).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="Staff account not found.")
+    new_pwd = generate_unique_password("ST")
+    u.password_hash = hash_password(new_pwd)
+    log_audit(db, current_user.id, "RESET_STAFF_CREDENTIALS", "user", str(u.id), {"username": u.username}, request)
+    db.commit()
+    return {
+        "id": u.id,
+        "staff_code": f"STF-{u.id:03d}",
+        "full_name": u.full_name,
+        "username": u.username,
+        "staff_password": new_pwd,
+    }
+
+
+@router.delete("/staff/{user_id}")
+def toggle_or_delete_staff(
+    user_id: int,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    role = db.query(Role).filter(Role.name == "staff").first()
+    u = db.query(User).filter(User.id == user_id, User.role_id == (role.id if role else -1)).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="Staff account not found.")
+    u.is_active = not u.is_active
+    log_audit(db, current_user.id, "TOGGLE_STAFF_ACTIVE", "user", str(u.id), {"is_active": u.is_active}, request)
+    db.commit()
+    return {"id": u.id, "is_active": u.is_active, "message": "Staff account status updated."}
+
+
+# ---------------- QUESTION PAPERS (CONFIDENTIAL ADMIN DOWNLOAD) ----------------
+
+@router.get("/question-papers")
+def admin_list_question_papers(db: Session = Depends(get_db)):
+    papers = db.query(QuestionPaper).order_by(QuestionPaper.created_at.desc()).all()
+    teacher_map = {t.id: t.teacher_name for t in db.query(Teacher).all()}
+    return [
+        {
+            "id": qp.id,
+            "title": qp.title,
+            "class_name": f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
+            "subject_name": qp.subject.name if qp.subject else "",
+            "exam_name": qp.examination.name if qp.examination else qp.title,
+            "teacher_name": teacher_map.get(qp.teacher_id, "Faculty"),
+            "duration_minutes": qp.duration_minutes,
+            "total_marks": float(qp.total_marks),
+            "question_count": len(qp.questions),
+            "watermark_text": qp.watermark_text,
+            "submitted_at": qp.created_at.isoformat(),
+            "submitted_at_label": _fmt_ist(qp.created_at),
+        }
+        for qp in papers
+    ]
+
+
+@router.get("/question-papers/{paper_id}/pdf")
+def admin_download_confidential_question_paper_pdf(
+    paper_id: int,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    settings = get_or_create_settings(db)
+    downloaded_at_str = _fmt_ist(datetime.utcnow())
+    exam_name = qp.examination.name if qp.examination else qp.title
+    pdf_bytes = generate_question_paper_pdf(
+        tuition_name=settings.tuition_name,
+        logo_path=settings.logo_path,
+        title=qp.title,
+        class_name=f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
+        subject_name=qp.subject.name if qp.subject else "",
+        duration_minutes=qp.duration_minutes,
+        total_marks=float(qp.total_marks),
+        instructions=qp.instructions or "",
+        evaluation_scheme=qp.evaluation_scheme or "",
+        director_name=settings.director_name,
+        director_designation=settings.director_designation,
+        signature_path=settings.director_signature_path,
+        watermark_text=qp.watermark_text,
+        paper_id=qp.id,
+        submitted_at_str=_fmt_ist(qp.created_at),
+        exam_name=exam_name,
+        confidential_mode=True,
+        downloaded_at_str=downloaded_at_str,
+        questions=[
+            {
+                "question_type": q.question_type,
+                "question_text": q.question_text,
+                "marks": float(q.marks),
+                "match_pairs": q.match_pairs,
+                "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
+            }
+            for q in qp.questions
+        ],
+    )
+    log_audit(db, current_user.id, "ADMIN_DOWNLOAD_CONFIDENTIAL_QP", "question_paper", str(qp.id), {"downloaded_at": downloaded_at_str}, request)
+    db.commit()
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="AK_ADMIN_CONFIDENTIAL_QP_{qp.id}.pdf"'},
+    )
 
 
 @router.get("/audit-logs")

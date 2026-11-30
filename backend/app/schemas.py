@@ -224,6 +224,7 @@ class PublicResultOtpRequest(BaseModel):
 class AiAssistantRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=1500)
     history: List[dict] = []
+    language: str = "auto"
 
 
 class QuestionOptionInput(BaseModel):
@@ -331,6 +332,7 @@ class SettingsUpdate(BaseModel):
     telegram_bot_token: Optional[str] = None
     telegram_chat_id: Optional[str] = None
     auto_notify_group_on_events: Optional[bool] = None
+    gemini_api_key: Optional[str] = None
     notification_templates: Optional[dict] = None
 
 
@@ -448,3 +450,30 @@ class AdminSalaryPayRequest(BaseModel):
     transaction_reference: Optional[str] = None
     remarks: Optional[str] = None
     send_notifications: bool = True
+
+
+class TeacherAiQuestionPaperRequest(BaseModel):
+    title: Optional[str] = None
+    class_id: int
+    subject_id: int
+    examination_id: Optional[int] = None
+    topic: str = Field(..., min_length=2, max_length=240)
+    chapters: Optional[str] = None
+    syllabus_text: Optional[str] = None
+    duration_minutes: int = Field(60, ge=15, le=240)
+    total_marks: float = Field(20, gt=0, le=500)
+    watermark_text: Optional[str] = None
+
+
+class StaffCreateRequest(BaseModel):
+    full_name: str = Field(..., min_length=2, max_length=120)
+    username: str = Field(..., min_length=3, max_length=64)
+    phone: str = Field(..., min_length=8, max_length=32)
+    email: Optional[str] = None
+    password: Optional[str] = None
+
+
+class StaffSendMarksNotificationRequest(BaseModel):
+    student_id: int
+    examination_id: Optional[int] = None
+    send_sms_gateway: bool = True

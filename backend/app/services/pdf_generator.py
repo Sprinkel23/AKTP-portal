@@ -782,9 +782,15 @@ def generate_question_paper_pdf(
     director_designation: str = "Director, AK Tuition",
     signature_path: Optional[str] = None,
     watermark_text: Optional[str] = None,
+    paper_id: Optional[int] = None,
+    submitted_at_str: Optional[str] = None,
+    exam_name: Optional[str] = None,
+    confidential_mode: bool = False,
+    downloaded_at_str: Optional[str] = None,
+    verify_base_url: str = "https://aktp-portal.netlify.app/verify",
 ) -> bytes:
     buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=16 * mm)
+    doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=18 * mm, rightMargin=18 * mm, topMargin=16 * mm, bottomMargin=26 * mm)
     styles = getSampleStyleSheet()
     hdr_title = ParagraphStyle("QPHdr", parent=styles["Heading1"], textColor=NAVY, fontSize=15, alignment=TA_CENTER, spaceAfter=2)
     hdr_sub = ParagraphStyle("QPSub", parent=styles["Normal"], textColor=ROYAL, fontSize=10, alignment=TA_CENTER, spaceAfter=4)
@@ -804,16 +810,22 @@ def generate_question_paper_pdf(
         story.append(Paragraph(title, hdr_sub))
 
     story.append(Spacer(1, 4 * mm))
-    meta_tbl = Table(
-        [[f"Class: {class_name}", f"Subject: {subject_name}", f"Duration: {duration_minutes} mins", f"Max Marks: {total_marks:.0f}"]],
-        colWidths=[42 * mm, 48 * mm, 44 * mm, 40 * mm],
-    )
+    meta_rows = [[f"Class: {class_name}", f"Subject: {subject_name}", f"Duration: {duration_minutes} mins", f"Max Marks: {total_marks:.0f}"]]
+    if submitted_at_str:
+        meta_rows.append([
+            f"Paper ID: AKQP-{paper_id or 0}",
+            f"Exam: {(exam_name or title)[:28]}",
+            f"Submitted: {submitted_at_str}",
+            "Verified QR on Every Page",
+        ])
+    meta_tbl = Table(meta_rows, colWidths=[42 * mm, 48 * mm, 44 * mm, 40 * mm])
     meta_tbl.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), LIGHT_BLUE),
         ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
-        ("FONTSIZE", (0, 0), (-1, -1), 9),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.5 if submitted_at_str else 9),
         ("TEXTCOLOR", (0, 0), (-1, -1), NAVY),
         ("BOX", (0, 0), (-1, -1), 0.8, ROYAL),
+        ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
         ("TOPPADDING", (0, 0), (-1, -1), 5),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
     ]))
@@ -872,21 +884,65 @@ def generate_question_paper_pdf(
     )
 
     wm_label = (watermark_text or "").strip()
+    exam_wm = (exam_name or wm_label or title or "EXAMINATION").strip().upper()
+    dl_stamp = (downloaded_at_str or datetime.now().strftime("%d %b %Y %I:%M %p")).upper()
+    qp_code = f"AKQP-{paper_id or 0}"
+    qp_sig = _doc_signature_hash(f"{qp_code}|{title}|{total_marks}")
+    qr_url = f"{verify_base_url}?qp={paper_id or 0}&code={qp_sig}"
 
     def _draw_qp_watermark(canvas_obj, _doc):
-        if not wm_label:
-            return
         canvas_obj.saveState()
-        canvas_obj.setFillColor(colors.HexColor("#E2E8F0"))
-        try:
-            canvas_obj.setFillAlpha(0.32)
-        except Exception:
-            pass
-        canvas_obj.translate(A4[0] / 2.0, A4[1] / 2.0)
-        canvas_obj.rotate(38)
-        fsize = 44 if len(wm_label) <= 18 else 32
-        canvas_obj.setFont("Helvetica-Bold", fsize)
-        canvas_obj.drawCentredString(0, 0, wm_label.upper())
+        if confidential_mode:
+            # Draw 3 parallel diagonal bands shifted perpendicular by +/- 62mm so they never overlap
+            canvas_obj.translate(A4[0] / 2.0, A4[1] / 2.0)
+            canvas_obj.rotate(36)
+            try:
+                canvas_obj.setFillAlpha(0.18)
+            except Exception:
+                pass
+            canvas_obj.setFillColor(MAROON)
+            canvas_obj.setFont("Helvetica-Bold", 38)
+            canvas_obj.drawCentredString(0, 62 * mm, "CONFIDENTIAL")
+
+            canvas_obj.setFillColor(NAVY)
+            ex_text = exam_wm[:34]
+            canvas_obj.setFont("Helvetica-Bold", 32 if len(ex_text) <= 20 else 24)
+            canvas_obj.drawCentredString(0, 0, ex_text)
+
+            canvas_obj.setFillColor(SLATE)
+            canvas_obj.setFont("Helvetica-Bold", 19)
+            canvas_obj.drawCentredString(0, -62 * mm, f"DOWNLOADED: {dl_stamp}")
+        elif wm_label:
+            canvas_obj.translate(A4[0] / 2.0, A4[1] / 2.0)
+            canvas_obj.rotate(36)
+            canvas_obj.setFillColor(colors.HexColor("#94A3B8"))
+            try:
+                canvas_obj.setFillAlpha(0.24)
+            except Exception:
+                pass
+            fsize = 42 if len(wm_label) <= 18 else 30
+            canvas_obj.setFont("Helvetica-Bold", fsize)
+            canvas_obj.drawCentredString(0, 0, wm_label.upper())
+        canvas_obj.restoreState()
+
+        # Per-page QR Verification stamp on every page
+        canvas_obj.saveState()
+        qr_widget = QrCodeWidget(qr_url)
+        qbounds = qr_widget.getBounds()
+        qw = qbounds[2] - qbounds[0]
+        qh = qbounds[3] - qbounds[1]
+        qr_size = 15 * mm
+        d = Drawing(qr_size, qr_size, transform=[qr_size / qw, 0, 0, qr_size / qh, 0, 0])
+        d.add(qr_widget)
+        renderPDF.draw(d, canvas_obj, A4[0] - 33 * mm, 7 * mm)
+
+        canvas_obj.setStrokeColor(colors.HexColor("#CBD5E1"))
+        canvas_obj.setLineWidth(0.6)
+        canvas_obj.line(18 * mm, 23 * mm, A4[0] - 35 * mm, 23 * mm)
+        canvas_obj.setFillColor(MUTED)
+        canvas_obj.setFont("Helvetica", 7.2)
+        canvas_obj.drawString(18 * mm, 16 * mm, f"AK Tuition Verified Question Paper  |  Ref: {qp_code}-{qp_sig}  |  Page {_doc.page}")
+        canvas_obj.drawString(18 * mm, 11.5 * mm, f"Scan QR on this page to verify authenticity ({qr_url})")
         canvas_obj.restoreState()
 
     doc.build(story, onFirstPage=_draw_qp_watermark, onLaterPages=_draw_qp_watermark)

@@ -6,7 +6,9 @@ from sqlalchemy import text
 
 from app.config import ASSETS_DIR, CORS_ORIGINS, UPLOADS_DIR
 from app.database import Base, SessionLocal, engine
-from app.routers import admin, auth, parent, public, student, teacher
+from app.models import Role, User
+from app.routers import admin, auth, parent, public, staff, student, teacher
+from app.security import hash_password
 from app.seed import seed_database
 
 
@@ -24,6 +26,7 @@ async def lifespan(app: FastAPI):
             "ALTER TABLE institution_settings ADD COLUMN IF NOT EXISTS telegram_bot_token VARCHAR(255)",
             "ALTER TABLE institution_settings ADD COLUMN IF NOT EXISTS telegram_chat_id VARCHAR(120)",
             "ALTER TABLE institution_settings ADD COLUMN IF NOT EXISTS auto_notify_group_on_events BOOLEAN NOT NULL DEFAULT TRUE",
+            "ALTER TABLE institution_settings ADD COLUMN IF NOT EXISTS gemini_api_key VARCHAR(255)",
             "ALTER TABLE payments ADD COLUMN IF NOT EXISTS status VARCHAR(24) NOT NULL DEFAULT 'VERIFIED'",
             "ALTER TABLE payments ADD COLUMN IF NOT EXISTS verified_by_user_id INTEGER",
             "ALTER TABLE payments ADD COLUMN IF NOT EXISTS verified_at TIMESTAMP",
@@ -37,6 +40,24 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         seed_database(db)
+        staff_role = db.query(Role).filter(Role.name == "staff").first()
+        if not staff_role:
+            staff_role = Role(name="staff", description="AK Tuition office & academic staff account")
+            db.add(staff_role)
+            db.flush()
+        if not db.query(User).filter(User.username == "staff1").first():
+            db.add(
+                User(
+                    role_id=staff_role.id,
+                    username="staff1",
+                    email="staff1@aktp.edu.in",
+                    phone="+919845001122",
+                    full_name="Office Staff Coordinator",
+                    password_hash=hash_password("Staff@123"),
+                    is_active=True,
+                )
+            )
+            db.commit()
     finally:
         db.close()
     yield
@@ -64,6 +85,7 @@ app.include_router(public.router)
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(teacher.router)
+app.include_router(staff.router)
 app.include_router(student.router)
 app.include_router(parent.router)
 

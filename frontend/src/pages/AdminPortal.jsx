@@ -35,6 +35,8 @@ import {
   Copy,
   HelpCircle,
   Landmark,
+  ShieldCheck,
+  Clock,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
 import api, { downloadAuthorizedFile, resolveAssetUrl } from "../api/client";
@@ -144,6 +146,9 @@ export default function AdminPortal() {
   const [annForm, setAnnForm] = useState({ title: "", category: "NOTICE", content: "", event_date: "", target_audience: "PUBLIC", is_featured: false, image_path: "" });
   const [notifForm, setNotifForm] = useState({ notification_type: "ANNOUNCEMENT", channel: "SMS", class_id: "", message: "" });
   const [reportFilters, setReportFilters] = useState({ class_id: "", student_id: "", examination_id: "", subject_id: "", start_date: "", end_date: "" });
+  const [staffAccounts, setStaffAccounts] = useState([]);
+  const [staffForm, setStaffForm] = useState({ full_name: "", username: "", phone: "", email: "", password: "" });
+  const [adminPapers, setAdminPapers] = useState([]);
 
   const notify = (text, type = "success") => {
     setToast({ type, text });
@@ -152,7 +157,7 @@ export default function AdminPortal() {
 
   const loadAll = async () => {
     try {
-      const [dRes, sRes, tRes, cRes, subRes, exRes, apRes, anRes, nRes, setRes, fRes, salRes] = await Promise.all([
+      const [dRes, sRes, tRes, cRes, subRes, exRes, apRes, anRes, nRes, setRes, fRes, salRes, stfRes, qpRes] = await Promise.all([
         api.get("/api/admin/dashboard"),
         api.get("/api/admin/students"),
         api.get("/api/admin/teachers"),
@@ -165,6 +170,8 @@ export default function AdminPortal() {
         api.get("/api/admin/settings"),
         api.get("/api/admin/fees").catch(() => ({ data: { student_fees: [], pending_collections: [], payments: [] } })),
         api.get("/api/admin/salaries").catch(() => ({ data: { teachers: [], payouts: [] } })),
+        api.get("/api/admin/staff").catch(() => ({ data: [] })),
+        api.get("/api/admin/question-papers").catch(() => ({ data: [] })),
       ]);
       setDash(dRes.data);
       setStudents(sRes.data);
@@ -178,6 +185,8 @@ export default function AdminPortal() {
       setSettings(setRes.data);
       setFeeData(fRes.data || { student_fees: [], pending_collections: [], payments: [] });
       setSalaryData(salRes.data || { teachers: [], payouts: [] });
+      setStaffAccounts(stfRes.data || []);
+      setAdminPapers(qpRes.data || []);
     } catch (e) {
       notify(e.response?.data?.detail || "Error loading admin data", "error");
     }
@@ -209,6 +218,7 @@ export default function AdminPortal() {
     { id: "approvals", label: "Result Approvals", icon: CheckSquare, badge: pendingCount },
     { id: "fees", label: "Fee Approvals & Receipts", icon: IndianRupee, badge: pendingFeeCount },
     { id: "salaries", label: "Faculty Salaries", icon: Landmark, badge: pendingSalaryCount },
+    { id: "papers", label: "Confidential QP PDFs", icon: ShieldCheck, badge: adminPapers.length },
     { id: "notifications", label: "WhatsApp & SMS Alerts", icon: Bell },
     { id: "announcements", label: "News & Notices", icon: Megaphone },
     { id: "reports", label: "PDF & Excel Reports", icon: FileSpreadsheet },
@@ -852,6 +862,146 @@ export default function AdminPortal() {
                 </div>
               ))}
             </div>
+          </div>
+
+          {/* Office & Academic Staff Credentials Management */}
+          <div className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+            <div>
+              <h3 className="font-bold text-navy-900">Office &amp; Academic Staff Accounts</h3>
+              <p className="text-xs text-slate-500">Staff credentials manage marks entry, result sheets, confidential QP PDF downloads, and student fee receipts via SMS/WhatsApp.</p>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  const res = await api.post("/api/admin/staff", {
+                    ...staffForm,
+                    password: staffForm.password || null,
+                    email: staffForm.email || null,
+                  });
+                  setStaffForm({ full_name: "", username: "", phone: "", email: "", password: "" });
+                  setCredentialsModal({
+                    title: `Staff Account Created — ${res.data.full_name}`,
+                    type: "staff",
+                    data: res.data,
+                  });
+                  loadAll();
+                } catch (err) {
+                  notify(err.response?.data?.detail || "Could not create staff account.", "error");
+                }
+              }}
+              className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3 text-sm"
+            >
+              <input required placeholder="Full Name" value={staffForm.full_name} onChange={(e) => setStaffForm({ ...staffForm, full_name: e.target.value })} className="rounded-lg border px-3 py-2" />
+              <input required placeholder="Username (e.g. staff2)" value={staffForm.username} onChange={(e) => setStaffForm({ ...staffForm, username: e.target.value })} className="rounded-lg border px-3 py-2" />
+              <input required placeholder="Mobile Phone" value={staffForm.phone} onChange={(e) => setStaffForm({ ...staffForm, phone: e.target.value })} className="rounded-lg border px-3 py-2" />
+              <input placeholder="Email (optional)" value={staffForm.email} onChange={(e) => setStaffForm({ ...staffForm, email: e.target.value })} className="rounded-lg border px-3 py-2" />
+              <input placeholder="Password (blank=auto)" value={staffForm.password} onChange={(e) => setStaffForm({ ...staffForm, password: e.target.value })} className="rounded-lg border px-3 py-2" />
+              <button type="submit" className="sm:col-span-2 lg:col-span-5 py-2.5 rounded-xl bg-navy-900 text-white font-bold">
+                + Add Staff Credential
+              </button>
+            </form>
+            <div className="overflow-x-auto border rounded-xl">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-100 text-slate-700">
+                  <tr>
+                    <th className="p-2.5 text-left">Staff Code</th>
+                    <th className="p-2.5 text-left">Name</th>
+                    <th className="p-2.5 text-left">Username</th>
+                    <th className="p-2.5 text-left">Phone</th>
+                    <th className="p-2.5 text-center">Status</th>
+                    <th className="p-2.5 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {staffAccounts.map((stf) => (
+                    <tr key={stf.id} className="border-t">
+                      <td className="p-2.5 font-mono font-bold text-navy-900">{stf.staff_code}</td>
+                      <td className="p-2.5 font-semibold">{stf.full_name}</td>
+                      <td className="p-2.5 font-mono">{stf.username}</td>
+                      <td className="p-2.5">{stf.phone}</td>
+                      <td className="p-2.5 text-center">
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${stf.is_active ? "bg-emerald-100 text-emerald-800" : "bg-red-100 text-red-700"}`}>
+                          {stf.is_active ? "Active" : "Inactive"}
+                        </span>
+                      </td>
+                      <td className="p-2.5 text-right space-x-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (!window.confirm(`Reset password for ${stf.full_name}?`)) return;
+                            const r = await api.post(`/api/admin/staff/${stf.id}/reset-credentials`);
+                            setCredentialsModal({ title: `Updated Staff Password — ${stf.full_name}`, type: "staff", data: r.data });
+                          }}
+                          className="px-2.5 py-1 rounded bg-indigo-50 text-indigo-700 font-semibold"
+                        >
+                          Reset Password
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.delete(`/api/admin/staff/${stf.id}`);
+                            loadAll();
+                          }}
+                          className="px-2.5 py-1 rounded border font-semibold"
+                        >
+                          {stf.is_active ? "Deactivate" : "Activate"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {staffAccounts.length === 0 && (
+                    <tr><td colSpan={6} className="p-4 text-center text-slate-500">No staff accounts found.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* CONFIDENTIAL QUESTION PAPERS */}
+      {tab === "papers" && (
+        <div className="space-y-4">
+          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 text-xs text-amber-950 flex items-start gap-3">
+            <ShieldCheck className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold text-sm">Administrator Confidential Question Paper Archive</div>
+              <p className="mt-0.5">
+                Downloading a Question Paper from Admin Portal stamps <strong>3 separate non-overlapping diagonal watermark lanes</strong> (<strong>CONFIDENTIAL</strong>, <strong>Exam Name</strong>, and <strong>Downloaded Date &amp; Time</strong>), displays faculty <strong>Submitted Timestamp</strong>, and places a <strong>Verification QR Code on every page</strong>.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-4">
+            {adminPapers.map((p) => (
+              <div key={p.id} className="bg-white rounded-2xl p-5 shadow-sm border flex flex-col justify-between gap-3">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-navy-900">AKQP-{p.id}</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
+                      <Clock className="w-3.5 h-3.5" /> Submitted: {p.submitted_at_label}
+                    </span>
+                  </div>
+                  <h4 className="font-bold text-navy-900 text-base mt-2">{p.title}</h4>
+                  <div className="text-xs text-slate-600 mt-1 space-y-0.5">
+                    <div>Exam: <strong>{p.exam_name}</strong></div>
+                    <div>{p.class_name} • {p.subject_name} • {p.question_count} Questions • {p.total_marks} Marks ({p.duration_minutes} mins)</div>
+                    <div>Submitted by: <strong>{p.teacher_name}</strong></div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => downloadAuthorizedFile(`/api/admin/question-papers/${p.id}/pdf`, `AK_ADMIN_CONFIDENTIAL_QP_${p.id}.pdf`)}
+                  className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white text-xs font-bold"
+                >
+                  <Download className="w-4 h-4" /> Download Confidential PDF (3-Lane Watermark + QR)
+                </button>
+              </div>
+            ))}
+            {adminPapers.length === 0 && (
+              <div className="sm:col-span-2 bg-white rounded-2xl p-8 text-center text-slate-500 border">No question papers submitted by teachers yet.</div>
+            )}
           </div>
         </div>
       )}
@@ -2102,6 +2252,11 @@ export default function AdminPortal() {
                     value={settings.telegram_chat_id || ""}
                     onChange={(e) => setSettings({ ...settings, telegram_chat_id: e.target.value })}
                     className="w-full rounded border px-2.5 py-1.5 bg-white"
+                  />
+                  <input
+                    placeholder={settings.has_gemini_api_key ? "Google Gemini API Key (configured)" : "Google Gemini API Key (AI Question Paper & Bilingual Enquiry Bot)"}
+                    onChange={(e) => setSettings({ ...settings, gemini_api_key: e.target.value })}
+                    className="sm:col-span-2 w-full rounded border px-2.5 py-1.5 bg-white"
                   />
                 </div>
 

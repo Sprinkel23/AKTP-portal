@@ -629,5 +629,6 @@ class InstitutionSetting(Base):
     telegram_bot_token = Column(String(255), nullable=True)
     telegram_chat_id = Column(String(120), nullable=True)
     auto_notify_group_on_events = Column(Boolean, default=True, nullable=False)
+    gemini_api_key = Column(String(255), nullable=True)
     notification_templates = Column(JSON, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

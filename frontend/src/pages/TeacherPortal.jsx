@@ -100,6 +100,10 @@ export default function TeacherPortal() {
 
   // Question Paper state
   const [autoTopic, setAutoTopic] = useState("");
+  const [autoChapters, setAutoChapters] = useState("");
+  const [autoSyllabus, setAutoSyllabus] = useState("");
+  const [aiGenerating, setAiGenerating] = useState(false);
+  const [aiGenMode, setAiGenMode] = useState("");
   const [qpForm, setQpForm] = useState({
     title: "",
     class_id: "",
@@ -228,6 +232,60 @@ export default function TeacherPortal() {
       );
     } catch (err) {
       notify(err.response?.data?.detail || "Could not load all-subjects marks sheet.", "error");
+    }
+  };
+
+  const handleAiGeneratePaper = async () => {
+    if (!qpForm.class_id || !qpForm.subject_id) {
+      notify("Select Class and Subject first before generating the Question Paper.", "error");
+      return;
+    }
+    if (!autoTopic.trim()) {
+      notify("Enter Topic or Chapter details for AI Question Paper generation.", "error");
+      return;
+    }
+    setAiGenerating(true);
+    try {
+      const res = await api.post("/api/teacher/question-papers/ai-generate", {
+        title: qpForm.title || null,
+        class_id: Number(qpForm.class_id),
+        subject_id: Number(qpForm.subject_id),
+        examination_id: qpForm.examination_id ? Number(qpForm.examination_id) : null,
+        topic: autoTopic.trim(),
+        chapters: autoChapters.trim() || null,
+        syllabus_text: autoSyllabus.trim() || null,
+        duration_minutes: Number(qpForm.duration_minutes) || 60,
+        total_marks: Number(qpForm.total_marks) || 20,
+        watermark_text: qpForm.watermark_text || null,
+      });
+      setAiGenMode(res.data.mode || "");
+      setQpForm((prev) => ({
+        ...prev,
+        title: res.data.title || prev.title,
+        instructions: res.data.instructions || prev.instructions,
+        evaluation_scheme: res.data.evaluation_scheme || prev.evaluation_scheme,
+        watermark_text: res.data.watermark_text || prev.watermark_text,
+        questions: (res.data.questions || []).map((q) => ({
+          question_type: q.question_type || "TWO_MARK",
+          question_text: q.question_text || "",
+          marks: Number(q.marks) || 1,
+          correct_answer: q.correct_answer || "",
+          match_pairs: q.match_pairs || [{ left: "", right: "" }],
+          options: (q.options || []).length
+            ? q.options
+            : [
+                { option_label: "A", option_text: "", is_correct: true },
+                { option_label: "B", option_text: "", is_correct: false },
+                { option_label: "C", option_text: "", is_correct: false },
+                { option_label: "D", option_text: "", is_correct: false },
+              ],
+        })),
+      }));
+      notify(`Generated ${(res.data.questions || []).length} standard questions totaling ${res.data.total_marks} marks (${res.data.mode}). Review and click Save & Publish!`);
+    } catch (err) {
+      notify(err.response?.data?.detail || "AI generation failed.", "error");
+    } finally {
+      setAiGenerating(false);
     }
   };
 
@@ -1501,27 +1559,67 @@ export default function TeacherPortal() {
                   <option key={s.id} value={s.id}>{s.name}</option>
                 ))}
               </select>
+              <select value={qpForm.examination_id} onChange={(e) => setQpForm({ ...qpForm, examination_id: e.target.value })} className="rounded-lg border px-3 py-2">
+                <option value="">Linked Examination (Optional)</option>
+                {exams
+                  .filter((ex) => !qpForm.class_id || String(ex.class_id) === String(qpForm.class_id))
+                  .map((ex) => (
+                    <option key={ex.id} value={ex.id}>{ex.name}</option>
+                  ))}
+              </select>
               <input type="number" required placeholder="Duration (mins)" value={qpForm.duration_minutes} onChange={(e) => setQpForm({ ...qpForm, duration_minutes: e.target.value })} className="rounded-lg border px-3 py-2" />
               <input type="number" required placeholder="Total Marks" value={qpForm.total_marks} onChange={(e) => setQpForm({ ...qpForm, total_marks: e.target.value })} className="rounded-lg border px-3 py-2" />
               <input placeholder="Watermark Text (e.g. AK TUITION)" value={qpForm.watermark_text || ""} onChange={(e) => setQpForm({ ...qpForm, watermark_text: e.target.value })} className="rounded-lg border px-3 py-2" />
-              <input placeholder="Evaluation Scheme" value={qpForm.evaluation_scheme} onChange={(e) => setQpForm({ ...qpForm, evaluation_scheme: e.target.value })} className="rounded-lg border px-3 py-2" />
+              <input placeholder="Evaluation Scheme" value={qpForm.evaluation_scheme} onChange={(e) => setQpForm({ ...qpForm, evaluation_scheme: e.target.value })} className="sm:col-span-2 lg:col-span-4 rounded-lg border px-3 py-2" />
             </div>
 
-            <div className="p-3.5 rounded-xl bg-blue-50/70 border border-blue-200 flex flex-wrap items-center gap-3 text-xs">
-              <div className="font-bold text-navy-900">Automatic Paper Creator:</div>
-              <input
-                placeholder="Enter Chapter / Topic (e.g. Quadratic Equations)"
-                value={autoTopic}
-                onChange={(e) => setAutoTopic(e.target.value)}
-                className="flex-1 min-w-[210px] rounded-lg border px-3 py-1.5 bg-white"
+            <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-navy-900 text-sm">Automatic Gemini AI Question Paper Generator (or Edit Manually Below)</div>
+                {aiGenMode && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold text-[11px]">
+                    Generated via: {aiGenMode}
+                  </span>
+                )}
+              </div>
+              <div className="grid sm:grid-cols-2 gap-2.5">
+                <input
+                  placeholder="Topic (e.g. Quadratic Equations, Newton's Laws)"
+                  value={autoTopic}
+                  onChange={(e) => setAutoTopic(e.target.value)}
+                  className="rounded-lg border px-3 py-2 bg-white"
+                />
+                <input
+                  placeholder="Chapters (e.g. Chapter 4 & Chapter 5)"
+                  value={autoChapters}
+                  onChange={(e) => setAutoChapters(e.target.value)}
+                  className="rounded-lg border px-3 py-2 bg-white"
+                />
+              </div>
+              <textarea
+                rows={2}
+                placeholder="Paste Syllabus Copy / Key Subtopics (AI generates balanced MCQ, Fill-in-Blank & Descriptive questions with exact marks)..."
+                value={autoSyllabus}
+                onChange={(e) => setAutoSyllabus(e.target.value)}
+                className="w-full rounded-lg border px-3 py-2 bg-white"
               />
-              <button
-                type="button"
-                onClick={handleAutoCreatePaper}
-                className="px-4 py-1.5 rounded-lg bg-navy-900 hover:bg-royal-600 text-white font-bold"
-              >
-                Auto-Create {qpForm.total_marks || 10}-Mark Questions
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={aiGenerating}
+                  onClick={handleAiGeneratePaper}
+                  className="px-4 py-2 rounded-lg bg-navy-900 hover:bg-royal-600 text-white font-bold disabled:opacity-60"
+                >
+                  {aiGenerating ? "Generating with AI..." : `Generate Standard Paper with AI (${qpForm.total_marks || 20} Marks)`}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleAutoCreatePaper}
+                  className="px-4 py-2 rounded-lg border border-navy-900 text-navy-900 bg-white font-bold"
+                >
+                  Quick Template ({qpForm.total_marks || 20} Marks)
+                </button>
+              </div>
             </div>
 
             <div className="space-y-4">
@@ -1701,13 +1799,20 @@ export default function TeacherPortal() {
 
           <div className="grid sm:grid-cols-2 gap-4">
             {papers.map((p) => (
-              <div key={p.id} className="bg-white rounded-2xl p-4 shadow-sm border flex justify-between items-center gap-3">
+              <div key={p.id} className="bg-white rounded-2xl p-4 shadow-sm border flex justify-between items-start gap-3">
                 <div>
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-navy-900">AKQP-{p.id}</span>
+                    <span className="text-[11px] font-semibold text-emerald-700">
+                      Submitted: {p.submitted_at_label || new Date(p.created_at).toLocaleString()}
+                    </span>
+                  </div>
                   <h4 className="font-bold text-navy-900 text-sm">{p.title}</h4>
                   <div className="text-xs text-slate-500 mt-0.5">
-                    {p.class_name} • {p.subject_name} • {p.question_count} Questions • {p.total_marks} Marks ({p.duration_minutes} mins)
+                    {p.class_name} • {p.subject_name} • {p.exam_name ? `${p.exam_name} • ` : ""}{p.question_count} Questions • {p.total_marks} Marks ({p.duration_minutes} mins)
                     {p.watermark_text && <span className="ml-2 text-royal-700 font-semibold">• Watermark: {p.watermark_text}</span>}
                   </div>
+                  <div className="text-[11px] text-slate-400 mt-1">PDF embeds a Verification QR code on every page.</div>
                 </div>
                 <button
                   onClick={() => downloadAuthorizedFile(`/api/teacher/question-papers/${p.id}/pdf`, `AK_QuestionPaper_${p.id}.pdf`)}

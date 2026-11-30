@@ -7,6 +7,7 @@ const TABS = [
   { id: "student", label: "Student Portal" },
   { id: "parent", label: "Parent Portal" },
   { id: "teacher", label: "Teacher Portal" },
+  { id: "staff", label: "Staff Portal" },
   { id: "admin", label: "Admin Portal" },
 ];
 
@@ -40,6 +41,9 @@ export default function PortalHomePage() {
   const [teacherPhone, setTeacherPhone] = useState("");
   const [teacherOtp, setTeacherOtp] = useState("");
   const [otpSent, setOtpSent] = useState(false);
+
+  const [staffUser, setStaffUser] = useState("");
+  const [staffPassword, setStaffPassword] = useState("");
 
   const [adminUser, setAdminUser] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
@@ -207,12 +211,20 @@ export default function PortalHomePage() {
                 View &amp; Download Digitally Signed Statement of Marks Without Full Login
               </div>
             </div>
-            <Link
-              to="/results"
-              className="px-4 py-2 rounded-lg bg-[#0A2463] hover:bg-[#1E40AF] text-white text-xs font-bold shadow transition"
-            >
-              Check Result with AK ID / OTP + Captcha →
-            </Link>
+            <div className="flex flex-wrap gap-2">
+              <Link
+                to="/enquiry"
+                className="px-4 py-2 rounded-lg bg-[#C9A227] hover:bg-amber-400 text-[#081B4B] text-xs font-extrabold shadow transition"
+              >
+                Enquiry AI (EN / ಕನ್ನಡ)
+              </Link>
+              <Link
+                to="/results"
+                className="px-4 py-2 rounded-lg bg-[#0A2463] hover:bg-[#1E40AF] text-white text-xs font-bold shadow transition"
+              >
+                Check Result with AK ID / OTP + Captcha →
+              </Link>
+            </div>
           </div>
 
           {/* Portal Switcher Tabs */}
@@ -812,7 +824,61 @@ export default function PortalHomePage() {
               </div>
             )}
 
-            {/* 4. ADMIN PORTAL TAB */}
+            {/* 4. STAFF PORTAL TAB */}
+            {!resetMode && activeTab === "staff" && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  doLogin(staffUser, staffPassword, "staff");
+                }}
+                className="space-y-5"
+              >
+                <div>
+                  <h2 className="text-2xl font-bold text-slate-900">Office &amp; Academic Staff Portal</h2>
+                  <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                    Maintain marks entry, prepare official result sheets, download confidential watermarked question papers, and issue fee receipts via SMS/WhatsApp.
+                  </p>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Staff Username / Phone
+                    </label>
+                    <input
+                      required
+                      value={staffUser}
+                      onChange={(e) => setStaffUser(e.target.value)}
+                      placeholder="Enter staff username (e.g. staff1)"
+                      className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366] focus:ring-2 focus:ring-[#0b1366]/10"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Staff Password
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={staffPassword}
+                      onChange={(e) => setStaffPassword(e.target.value)}
+                      placeholder="Enter staff password"
+                      className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366] focus:ring-2 focus:ring-[#0b1366]/10"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full py-3 rounded-lg bg-[#0b1366] hover:bg-[#14208c] text-white font-semibold text-sm transition disabled:opacity-60"
+                >
+                  {submitting ? "Signing in..." : "Sign in to Staff Portal"}
+                </button>
+              </form>
+            )}
+
+            {/* 5. ADMIN PORTAL TAB */}
             {!resetMode && activeTab === "admin" && (
               <form
                 onSubmit={(e) => {

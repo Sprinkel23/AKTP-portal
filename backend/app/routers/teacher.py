@@ -1,5 +1,7 @@
+import json
+import re
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
@@ -8,6 +10,7 @@ from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.config import GEMINI_API_KEY
 from app.database import get_db
 from app.models import (
     AcademicYear,
@@ -40,6 +43,7 @@ from app.schemas import (
     AttendanceBulkCreate,
     MarksBulkEntry,
     QuestionPaperCreate,
+    TeacherAiQuestionPaperRequest,
     TeacherAllSubjectsMarksEntry,
     TeacherBankDetailsUpdate,
     TeacherDirectMarksEntry,
@@ -1208,6 +1212,140 @@ def save_all_subjects_marks_at_once(
 
 # ---------------- QUESTION PAPERS & ONLINE PRACTICE TESTS ----------------
 
+IST_TZ = timezone(timedelta(hours=5, minutes=30))
+
+
+def _fmt_ist(dt: Optional[datetime]) -> str:
+    if not dt:
+        return "-"
+    aware = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
+    return aware.astimezone(IST_TZ).strftime("%d %b %Y %I:%M %p IST")
+
+
+def _rebalance_question_marks(questions: list[dict], target_total: float) -> list[dict]:
+    if not questions:
+        return questions
+    qtype_by_marks = {1.0: "ONE_MARK", 2.0: "TWO_MARK", 3.0: "THREE_MARK", 4.0: "FOUR_MARK", 5.0: "FIVE_MARK"}
+    total = round(float(target_total), 2)
+    cur = round(sum(max(1.0, float(q.get("marks", 1) or 1)) for q in questions), 2)
+    if cur != total:
+        # Scale proportionally to integer weights first, then adjust last descriptive question
+        raw_weights = [max(1.0, float(q.get("marks", 1) or 1)) for q in questions]
+        scale = total / cur if cur > 0 else 1.0
+        scaled = [max(1.0, round(w * scale)) for w in raw_weights]
+        diff = round(total - sum(scaled), 2)
+        if scaled:
+            scaled[-1] = max(1.0, round(scaled[-1] + diff, 2))
+            if sum(scaled) != total:
+                # Guarantee exact sum cleanly
+                excess = round(sum(scaled) - total, 2)
+                for idx in range(len(scaled) - 1, -1, -1):
+                    if excess <= 0:
+                        break
+                    reducible = max(0.0, scaled[idx] - 1.0)
+                    take = min(reducible, excess)
+                    scaled[idx] = round(scaled[idx] - take, 2)
+                    excess = round(excess - take, 2)
+        for idx, q in enumerate(questions):
+            q["marks"] = scaled[idx]
+            if q.get("question_type") not in {"MCQ", "FILL_IN_BLANK", "MATCH_FOLLOWING"}:
+                q["question_type"] = qtype_by_marks.get(float(q["marks"]), "SIX_PLUS_MARK" if float(q["marks"]) >= 6 else "TWO_MARK")
+    return questions
+
+
+def _build_syllabus_fallback_questions(
+    subject_name: str,
+    class_name: str,
+    topic: str,
+    chapters: str,
+    syllabus_text: str,
+    total_marks: float,
+) -> list[dict]:
+    raw_lines = [
+        ln.strip("•-*0123456789. \t")
+        for ln in re.split(r"[\n,;]+", f"{topic}, {chapters or ''}, {syllabus_text or ''}")
+        if len(ln.strip("•-*0123456789. \t")) >= 3
+    ]
+    concepts = list(dict.fromkeys(raw_lines)) or [topic.strip(), subject_name]
+    def _c(idx: int) -> str:
+        return concepts[idx % len(concepts)]
+
+    total_i = max(4, int(round(total_marks)))
+    if total_i <= 10:
+        specs = [("MCQ", 1), ("FILL_IN_BLANK", 1), ("TWO_MARK", 2), ("THREE_MARK", 3), ("THREE_MARK", total_i - 7 if total_i > 7 else 2)]
+    elif total_i <= 25:
+        specs = [
+            ("MCQ", 1), ("MCQ", 1), ("FILL_IN_BLANK", 1), ("ONE_MARK", 1),
+            ("TWO_MARK", 2), ("TWO_MARK", 2), ("TWO_MARK", 2),
+            ("THREE_MARK", 3), ("THREE_MARK", 3), ("FOUR_MARK", max(1, total_i - 16)),
+        ]
+    else:
+        specs = [
+            ("MCQ", 1), ("MCQ", 1), ("MCQ", 1), ("FILL_IN_BLANK", 1), ("ONE_MARK", 1),
+            ("TWO_MARK", 2), ("TWO_MARK", 2), ("TWO_MARK", 2), ("TWO_MARK", 2),
+            ("THREE_MARK", 3), ("THREE_MARK", 3), ("THREE_MARK", 3),
+            ("FIVE_MARK", 5), ("FIVE_MARK", 5),
+        ]
+
+    qs = []
+    for i, (qt, mk) in enumerate(specs, start=1):
+        concept = _c(i - 1)
+        if qt == "MCQ":
+            qs.append({
+                "question_type": "MCQ",
+                "question_text": f"Which of the following statements best describes the fundamental principle of '{concept}' in {subject_name}?",
+                "marks": float(mk),
+                "options": [
+                    {"option_label": "A", "option_text": f"Core definition & verified rule of {concept}", "is_correct": True},
+                    {"option_label": "B", "option_text": f"Unrelated secondary phenomenon outside {concept}", "is_correct": False},
+                    {"option_label": "C", "option_text": f"Inverse assumption contradictory to {concept}", "is_correct": False},
+                    {"option_label": "D", "option_text": "None of the above", "is_correct": False},
+                ],
+                "correct_answer": "A",
+            })
+        elif qt == "FILL_IN_BLANK":
+            qs.append({
+                "question_type": "FILL_IN_BLANK",
+                "question_text": f"The key governing law or concept studied under {concept} ({class_name}) is known as __________.",
+                "marks": float(mk),
+                "options": [],
+                "correct_answer": concept,
+            })
+        elif qt == "ONE_MARK":
+            qs.append({
+                "question_type": "ONE_MARK",
+                "question_text": f"Define '{concept}' concisely with one real-world example from {subject_name}.",
+                "marks": float(mk),
+                "options": [],
+                "correct_answer": f"Standard definition and example of {concept}.",
+            })
+        elif qt == "TWO_MARK":
+            qs.append({
+                "question_type": "TWO_MARK",
+                "question_text": f"State two key properties or applications of {concept} covered in {chapters or topic}.",
+                "marks": float(mk),
+                "options": [],
+                "correct_answer": f"Two verified properties/applications of {concept}.",
+            })
+        elif qt == "THREE_MARK":
+            qs.append({
+                "question_type": "THREE_MARK",
+                "question_text": f"Explain {concept} with a neat diagram/derivation or step-by-step worked example.",
+                "marks": float(mk),
+                "options": [],
+                "correct_answer": f"Step-by-step explanation of {concept}.",
+            })
+        else:
+            qs.append({
+                "question_type": "FIVE_MARK" if mk == 5 else "FOUR_MARK",
+                "question_text": f"Analyze '{concept}' in detail, highlighting key formulas/principles and solving an illustrative problem from {topic}.",
+                "marks": float(mk),
+                "options": [],
+                "correct_answer": f"Detailed analytical answer for {concept}.",
+            })
+    return _rebalance_question_marks(qs, total_marks)
+
+
 @router.get("/question-papers")
 def list_question_papers(current_user: User = Depends(require_roles(["teacher"])), db: Session = Depends(get_db)):
     t = _get_teacher(current_user, db)
@@ -1221,6 +1359,7 @@ def list_question_papers(current_user: User = Depends(require_roles(["teacher"])
             "subject_id": qp.subject_id,
             "subject_name": qp.subject.name if qp.subject else "",
             "examination_id": qp.examination_id,
+            "exam_name": qp.examination.name if qp.examination else qp.title,
             "duration_minutes": qp.duration_minutes,
             "total_marks": float(qp.total_marks),
             "watermark_text": qp.watermark_text,
@@ -1228,9 +1367,104 @@ def list_question_papers(current_user: User = Depends(require_roles(["teacher"])
             "is_online_test": qp.is_online_test,
             "is_published": qp.is_published,
             "created_at": qp.created_at.isoformat(),
+            "submitted_at": qp.created_at.isoformat(),
+            "submitted_at_label": _fmt_ist(qp.created_at),
         }
         for qp in papers
     ]
+
+
+@router.post("/question-papers/ai-generate")
+def ai_generate_question_paper_draft(
+    payload: TeacherAiQuestionPaperRequest,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    _ = _get_teacher(current_user, db)
+    cls = db.query(SchoolClass).filter(SchoolClass.id == payload.class_id).first()
+    subj = db.query(Subject).filter(Subject.id == payload.subject_id).first()
+    if not cls or not subj:
+        raise HTTPException(status_code=404, detail="Selected class or subject not found.")
+
+    settings = get_or_create_settings(db)
+    api_key = getattr(settings, "gemini_api_key", None) or GEMINI_API_KEY
+    title = (payload.title or f"{subj.name} — {payload.topic}").strip()
+    class_label = f"{cls.name} ({cls.section})"
+
+    if api_key:
+        try:
+            prompt = (
+                f"Generate a standard board-style question paper JSON for {class_label}, Subject: {subj.name}.\n"
+                f"Topic: {payload.topic}\n"
+                f"Chapters: {payload.chapters or 'Included unit chapters'}\n"
+                f"Syllabus / Reference Copy:\n{(payload.syllabus_text or 'Follow standard curriculum')[:3000]}\n\n"
+                f"Requirements:\n"
+                f"- Duration: {payload.duration_minutes} minutes, Exact Total Marks: {float(payload.total_marks):g}.\n"
+                f"- Balanced sections across MCQ (1 mark, 4 options A/B/C/D with one is_correct=true), FILL_IN_BLANK (1 mark), ONE_MARK, TWO_MARK, THREE_MARK, FIVE_MARK.\n"
+                f"- Return STRICT JSON ONLY (no markdown fences) with keys:\n"
+                f'  {{"title": "...", "instructions": "...", "evaluation_scheme": "...", "questions": [{{"question_type": "MCQ|FILL_IN_BLANK|ONE_MARK|TWO_MARK|THREE_MARK|FOUR_MARK|FIVE_MARK", "question_text": "...", "marks": 1, "correct_answer": "...", "options": [{{"option_label": "A", "option_text": "...", "is_correct": true}}]}}]}}\n'
+                f"- The sum of marks across all questions MUST equal {float(payload.total_marks):g}."
+            )
+            r = httpx.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
+                json={
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json", "maxOutputTokens": 2500},
+                },
+                timeout=20.0,
+            )
+            if r.status_code == 200:
+                cands = r.json().get("candidates") or []
+                parts = cands[0].get("content", {}).get("parts", []) if cands else []
+                raw_json = "".join(p.get("text", "") for p in parts).strip()
+                raw_json = re.sub(r"^```json\s*|\s*```$", "", raw_json, flags=re.I).strip()
+                parsed = json.loads(raw_json)
+                qs = parsed.get("questions") or []
+                if qs:
+                    cleaned = []
+                    for q in qs:
+                        qt = str(q.get("question_type", "TWO_MARK")).strip().upper()
+                        if qt not in SUPPORTED_QUESTION_TYPES:
+                            qt = "TWO_MARK"
+                        cleaned.append({
+                            "question_type": qt,
+                            "question_text": str(q.get("question_text", "")).strip(),
+                            "marks": max(1.0, float(q.get("marks", 1) or 1)),
+                            "correct_answer": q.get("correct_answer") or "",
+                            "options": q.get("options") if qt == "MCQ" else [],
+                        })
+                    cleaned = [c for c in cleaned if c["question_text"]]
+                    if cleaned:
+                        cleaned = _rebalance_question_marks(cleaned, float(payload.total_marks))
+                        return {
+                            "mode": "GEMINI_LIVE",
+                            "title": parsed.get("title") or title,
+                            "instructions": parsed.get("instructions") or f"All questions are compulsory. Attempt neatly within {payload.duration_minutes} minutes.",
+                            "evaluation_scheme": parsed.get("evaluation_scheme") or "Stepwise marking strictly followed as per AK Tuition standard board scheme.",
+                            "total_marks": float(payload.total_marks),
+                            "watermark_text": (payload.watermark_text or "").strip() or "AK TUITION • VERIFIED QP",
+                            "questions": cleaned,
+                        }
+        except Exception:
+            pass
+
+    fallback_qs = _build_syllabus_fallback_questions(
+        subj.name,
+        class_label,
+        payload.topic,
+        payload.chapters or "",
+        payload.syllabus_text or "",
+        float(payload.total_marks),
+    )
+    return {
+        "mode": "STRUCTURED_FALLBACK",
+        "title": title,
+        "instructions": f"All questions from {payload.chapters or payload.topic} are compulsory. Read each section carefully.",
+        "evaluation_scheme": "Standard board evaluation scheme: 1 mark per objective bit; stepwise marks awarded for derivations and diagrams.",
+        "total_marks": float(payload.total_marks),
+        "watermark_text": (payload.watermark_text or "").strip() or "AK TUITION • VERIFIED QP",
+        "questions": fallback_qs,
+    }
 
 
 @router.post("/question-papers")
@@ -1696,6 +1930,10 @@ def download_question_paper_pdf(
         director_designation=settings.director_designation,
         signature_path=settings.director_signature_path,
         watermark_text=qp.watermark_text,
+        paper_id=qp.id,
+        submitted_at_str=_fmt_ist(qp.created_at),
+        exam_name=qp.examination.name if qp.examination else qp.title,
+        confidential_mode=False,
         questions=[
             {
                 "question_type": q.question_type,

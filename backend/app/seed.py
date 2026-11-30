@@ -39,6 +39,7 @@ def seed_database(db: Session):
     roles = {
         "admin": Role(name="admin", description="Administrator with full AKTP Portal control"),
         "teacher": Role(name="teacher", description="Teacher managing assigned classes, attendance, marks & tests"),
+        "staff": Role(name="staff", description="Staff managing marks entry, result sheets, fee receipts & confidential paper downloads"),
         "student": Role(name="student", description="Student accessing exams, practice tests, marks & attendance"),
         "parent": Role(name="parent", description="Parent monitoring child progress, attendance, fees & results"),
     }
@@ -103,6 +104,16 @@ def seed_database(db: Session):
         is_active=True,
     )
     db.add(admin_user)
+    staff_user = User(
+        username="staff1",
+        email="staff@aktuition.edu.in",
+        phone="+919876500099",
+        full_name="Office Staff Coordinator",
+        password_hash=hash_password("Staff@123"),
+        role_id=roles["staff"].id,
+        is_active=True,
+    )
+    db.add(staff_user)
     db.flush()
 
     # Teachers
