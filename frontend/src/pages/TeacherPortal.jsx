@@ -104,6 +104,8 @@ export default function TeacherPortal() {
   const [autoSyllabus, setAutoSyllabus] = useState("");
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiGenMode, setAiGenMode] = useState("");
+  const [savingQp, setSavingQp] = useState(false);
+  const [qpSaveMsg, setQpSaveMsg] = useState({ type: "", text: "" });
   const [qpBlueprint, setQpBlueprint] = useState({
     mcq_count: 2,
     fill_blank_count: 2,
@@ -124,7 +126,7 @@ export default function TeacherPortal() {
     total_marks: 10,
     evaluation_scheme: "Stepwise marking as per AK Tuition rubric.",
     instructions: "Answer all questions neatly.",
-    watermark_text: "AK TUITION",
+    watermark_text: "AK • EXAM",
     is_online_test: true,
     is_published: true,
     auto_evaluate_mcq: true,
@@ -1564,28 +1566,71 @@ export default function TeacherPortal() {
       {tab === "papers" && (
         <div className="space-y-6">
           <form
+            noValidate
             onSubmit={async (e) => {
               e.preventDefault();
+              setQpSaveMsg({ type: "", text: "" });
+              if (!qpForm.class_id) {
+                const msg = "Please select a Class before saving the Question Paper.";
+                setQpSaveMsg({ type: "error", text: msg });
+                notify(msg, "error");
+                return;
+              }
+              if (!qpForm.subject_id) {
+                const msg = "Please select a Subject before saving the Question Paper.";
+                setQpSaveMsg({ type: "error", text: msg });
+                notify(msg, "error");
+                return;
+              }
+              const validQuestions = qpForm.questions.filter((q) => (q.question_text || "").trim().length > 0);
+              if (!validQuestions.length) {
+                const msg = "Enter question text for at least 1 question (or click Generate Standard Paper above).";
+                setQpSaveMsg({ type: "error", text: msg });
+                notify(msg, "error");
+                return;
+              }
+              const computedTotal = validQuestions.reduce((acc, q) => acc + (Number(q.marks) || 0), 0);
+              const subjLabel = allSubjects.find((s) => String(s.id) === String(qpForm.subject_id))?.name || "Subject";
+              const cleanTitle = (qpForm.title || "").trim() || `${subjLabel} Question Paper`;
+
+              setSavingQp(true);
               try {
-                await api.post("/api/teacher/question-papers", {
+                const res = await api.post("/api/teacher/question-papers", {
                   ...qpForm,
+                  title: cleanTitle,
                   class_id: Number(qpForm.class_id),
                   subject_id: Number(qpForm.subject_id),
                   examination_id: qpForm.examination_id ? Number(qpForm.examination_id) : null,
-                  duration_minutes: Number(qpForm.duration_minutes),
-                  total_marks: Number(qpForm.total_marks),
-                  questions: qpForm.questions.map((q, i) => ({
+                  duration_minutes: Number(qpForm.duration_minutes) || 60,
+                  total_marks: computedTotal > 0 ? computedTotal : Number(qpForm.total_marks),
+                  watermark_text: (qpForm.watermark_text || "").trim() || "AK • EXAM",
+                  questions: validQuestions.map((q, i) => ({
                     ...q,
-                    marks: Number(q.marks),
+                    question_text: q.question_text.trim(),
+                    marks: Math.max(0.5, Number(q.marks) || 1),
                     order_index: i + 1,
-                    match_pairs: q.question_type === "MATCH_FOLLOWING" ? q.match_pairs : null,
-                    options: q.question_type === "MCQ" ? q.options : [],
+                    match_pairs: q.question_type === "MATCH_FOLLOWING"
+                      ? (q.match_pairs || []).filter((p) => (p.left || "").trim() || (p.right || "").trim())
+                      : null,
+                    options: q.question_type === "MCQ"
+                      ? (q.options || []).map((o) => ({
+                          option_label: o.option_label || "A",
+                          option_text: (o.option_text || "").trim() || "-",
+                          is_correct: Boolean(o.is_correct),
+                        }))
+                      : [],
                   })),
                 });
-                notify("Question paper & online test created!");
-                loadAll();
+                const okMsg = `Saved & Published Question Paper AKQP-${res.data.id} (${res.data.title})! Scroll below to download PDF.`;
+                setQpSaveMsg({ type: "success", text: okMsg });
+                notify(okMsg);
+                await loadAll();
               } catch (err) {
-                notify(err.response?.data?.detail || "Validation failed.", "error");
+                const errMsg = err.response?.data?.detail || "Could not save Question Paper. Please check fields.";
+                setQpSaveMsg({ type: "error", text: errMsg });
+                notify(errMsg, "error");
+              } finally {
+                setSavingQp(false);
               }
             }}
             className="bg-white rounded-2xl p-5 shadow-sm border space-y-4"
@@ -1847,6 +1892,18 @@ export default function TeacherPortal() {
               ))}
             </div>
 
+            {qpSaveMsg.text && (
+              <div
+                className={`p-3 rounded-xl border text-xs font-bold ${
+                  qpSaveMsg.type === "error"
+                    ? "bg-red-50 border-red-300 text-red-800"
+                    : "bg-emerald-50 border-emerald-300 text-emerald-800"
+                }`}
+              >
+                {qpSaveMsg.text}
+              </div>
+            )}
+
             <div className="flex flex-wrap gap-3 justify-between">
               <button
                 type="button"
@@ -1875,8 +1932,12 @@ export default function TeacherPortal() {
               >
                 <Plus className="w-4 h-4" /> Add Question
               </button>
-              <button type="submit" className="px-6 py-2.5 rounded-xl bg-navy-900 text-white text-sm font-bold">
-                Save & Publish Question Paper
+              <button
+                type="submit"
+                disabled={savingQp}
+                className="px-6 py-2.5 rounded-xl bg-navy-900 hover:bg-royal-600 text-white text-sm font-bold disabled:opacity-60"
+              >
+                {savingQp ? "Saving Question Paper..." : "Save & Publish Question Paper"}
               </button>
             </div>
           </form>

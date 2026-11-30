@@ -1036,37 +1036,53 @@ def generate_question_paper_pdf(
 
     def _draw_qp_watermark(canvas_obj, _doc):
         canvas_obj.saveState()
-        # Light transparent dark charcoal watermark ink so text beneath remains sharp and readable
+        # Light transparent dark charcoal watermark ink so questions remain sharp and readable
         dark_wm_color = colors.Color(0.08, 0.10, 0.14)
+        canvas_obj.translate(A4[0] / 2.0, A4[1] / 2.0)
+        canvas_obj.rotate(36)
+        canvas_obj.setFillColor(dark_wm_color)
+        try:
+            canvas_obj.setFillAlpha(0.09)
+        except Exception:
+            canvas_obj.setFillColor(colors.HexColor("#D1D5DB"))
+
+        ak_band = "AK   •   AK   •   AK   •   AK   •   AK"
+        ex_short = exam_wm[:22]
+        exam_band = f"{ex_short}   •   {ex_short}   •   {ex_short}"
+
         if confidential_mode:
-            # Draw 3 parallel diagonal bands shifted perpendicular by +/- 62mm so they never overlap
-            canvas_obj.translate(A4[0] / 2.0, A4[1] / 2.0)
-            canvas_obj.rotate(36)
-            canvas_obj.setFillColor(dark_wm_color)
-            try:
-                canvas_obj.setFillAlpha(0.10)
-            except Exception:
-                canvas_obj.setFillColor(colors.HexColor("#D1D5DB"))
-            canvas_obj.setFont("Helvetica-Bold", 38)
-            canvas_obj.drawCentredString(0, 62 * mm, "CONFIDENTIAL")
+            # 5 well-spaced parallel diagonal bands so confidential, AK, exam name & timestamp never overlap
+            canvas_obj.setFont("Helvetica-Bold", 30)
+            canvas_obj.drawCentredString(0, 84 * mm, "CONFIDENTIAL   •   CONFIDENTIAL")
 
-            ex_text = exam_wm[:34]
-            canvas_obj.setFont("Helvetica-Bold", 32 if len(ex_text) <= 20 else 24)
-            canvas_obj.drawCentredString(0, 0, ex_text)
+            canvas_obj.setFont("Helvetica-Bold", 26)
+            canvas_obj.drawCentredString(0, 42 * mm, ak_band)
 
-            canvas_obj.setFont("Helvetica-Bold", 19)
-            canvas_obj.drawCentredString(0, -62 * mm, f"DOWNLOADED: {dl_stamp}")
-        elif wm_label:
-            canvas_obj.translate(A4[0] / 2.0, A4[1] / 2.0)
-            canvas_obj.rotate(36)
-            canvas_obj.setFillColor(dark_wm_color)
-            try:
-                canvas_obj.setFillAlpha(0.10)
-            except Exception:
-                canvas_obj.setFillColor(colors.HexColor("#D1D5DB"))
-            fsize = 42 if len(wm_label) <= 18 else 30
-            canvas_obj.setFont("Helvetica-Bold", fsize)
-            canvas_obj.drawCentredString(0, 0, wm_label.upper())
+            canvas_obj.setFont("Helvetica-Bold", 26 if len(ex_short) <= 14 else 20)
+            canvas_obj.drawCentredString(0, 0, exam_band)
+
+            canvas_obj.setFont("Helvetica-Bold", 26)
+            canvas_obj.drawCentredString(0, -42 * mm, ak_band)
+
+            canvas_obj.setFont("Helvetica-Bold", 18)
+            canvas_obj.drawCentredString(0, -84 * mm, f"DOWNLOADED: {dl_stamp}")
+        else:
+            # Default repeating AK + EXAM light transparent dark-color diagonal watermark on every Question Paper
+            canvas_obj.setFont("Helvetica-Bold", 26)
+            canvas_obj.drawCentredString(0, 72 * mm, ak_band)
+
+            canvas_obj.setFont("Helvetica-Bold", 24 if len(ex_short) <= 14 else 18)
+            canvas_obj.drawCentredString(0, 36 * mm, exam_band)
+
+            canvas_obj.setFont("Helvetica-Bold", 26)
+            canvas_obj.drawCentredString(0, 0, ak_band)
+
+            canvas_obj.setFont("Helvetica-Bold", 24 if len(ex_short) <= 14 else 18)
+            canvas_obj.drawCentredString(0, -36 * mm, exam_band)
+
+            bottom_lbl = (wm_label.upper()[:24] if wm_label else "AK EXAM PORTAL")
+            canvas_obj.setFont("Helvetica-Bold", 20)
+            canvas_obj.drawCentredString(0, -72 * mm, f"{bottom_lbl}   •   {bottom_lbl}")
         canvas_obj.restoreState()
 
         # Per-page QR Verification stamp on every page

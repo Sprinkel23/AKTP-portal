@@ -1571,7 +1571,7 @@ def ai_generate_question_paper_draft(
                             "instructions": parsed.get("instructions") or f"All questions are compulsory. Attempt neatly within {payload.duration_minutes} minutes.",
                             "evaluation_scheme": parsed.get("evaluation_scheme") or "Stepwise marking strictly followed as per AK Tuition standard board scheme.",
                             "total_marks": effective_total,
-                            "watermark_text": (payload.watermark_text or "").strip() or "AK TUITION • VERIFIED QP",
+                            "watermark_text": (payload.watermark_text or "").strip() or "AK • EXAM",
                             "questions": cleaned,
                         }
         except Exception:
@@ -1583,7 +1583,7 @@ def ai_generate_question_paper_draft(
         "instructions": f"All questions from {payload.chapters or payload.topic} are compulsory. Read each section carefully.",
         "evaluation_scheme": "Standard board evaluation scheme: 1 mark per objective bit; stepwise marks awarded for derivations and diagrams.",
         "total_marks": effective_total,
-        "watermark_text": (payload.watermark_text or "").strip() or "AK TUITION • VERIFIED QP",
+        "watermark_text": (payload.watermark_text or "").strip() or "AK • EXAM",
         "questions": fallback_qs,
     }
 
@@ -1606,23 +1606,15 @@ def create_question_paper(
             detail=f"Sum of question marks ({sum_marks}) must match configured total marks ({payload.total_marks}).",
         )
 
-    if payload.examination_id:
-        es = (
-            db.query(ExaminationSubject)
-            .filter(
-                ExaminationSubject.examination_id == payload.examination_id,
-                ExaminationSubject.subject_id == payload.subject_id,
-            )
-            .first()
-        )
-        if es and abs(float(es.max_marks) - payload.total_marks) > 0.01:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Question paper total marks ({payload.total_marks}) must match the examination maximum marks ({float(es.max_marks)}).",
-            )
+    cls = db.query(SchoolClass).filter(SchoolClass.id == payload.class_id).first()
+    if not cls:
+        raise HTTPException(status_code=404, detail="Selected class not found.")
+    subj = db.query(Subject).filter(Subject.id == payload.subject_id).first()
+    if not subj:
+        raise HTTPException(status_code=404, detail="Selected subject not found.")
 
     qp = QuestionPaper(
-        title=payload.title.strip(),
+        title=payload.title.strip() or f"{subj.name} Question Paper",
         class_id=payload.class_id,
         subject_id=payload.subject_id,
         examination_id=payload.examination_id,
@@ -1632,7 +1624,7 @@ def create_question_paper(
         total_marks=payload.total_marks,
         evaluation_scheme=payload.evaluation_scheme,
         instructions=payload.instructions,
-        watermark_text=(payload.watermark_text or "").strip() or None,
+        watermark_text=(payload.watermark_text or "").strip() or "AK • EXAM",
         is_online_test=payload.is_online_test,
         is_published=payload.is_published,
         auto_evaluate_mcq=payload.auto_evaluate_mcq,
