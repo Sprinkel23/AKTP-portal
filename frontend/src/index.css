@@ -5,14 +5,25 @@
 @layer base {
   body {
     font-family: "Inter", system-ui, -apple-system, sans-serif;
-    @apply bg-slate-100 text-slate-900 antialiased;
+    @apply bg-[#eef2f6] text-slate-900 antialiased selection:bg-blue-100 selection:text-[#081B4B];
   }
   h1, h2, h3, h4, .font-display {
     font-family: "Inter", "Poppins", system-ui, sans-serif;
-    letter-spacing: -0.01em;
+    letter-spacing: -0.015em;
   }
   table {
     font-variant-numeric: tabular-nums;
+  }
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #94a3b8;
   }
 }
 

@@ -41,10 +41,12 @@ import {
   Send,
   ExternalLink,
   RefreshCw,
+  MessageSquare,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
 import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
 import QuestionPaperPreviewModal from "../components/QuestionPaperPreviewModal";
+import WhatsAppChatBox from "../components/WhatsAppChatBox";
 import api, { downloadAuthorizedFile, openAuthorizedPdf, resolveAssetUrl } from "../api/client";
 
 const REPORT_LIST = [
@@ -181,6 +183,11 @@ export default function AdminPortal() {
   const [delRecords, setDelRecords] = useState([]);
   const [delRecordId, setDelRecordId] = useState("");
   const [delLoading, setDelLoading] = useState(false);
+  const [chatThreads, setChatThreads] = useState([]);
+  const [selectedChatTeacher, setSelectedChatTeacher] = useState(null);
+  const [selectedChatMessages, setSelectedChatMessages] = useState([]);
+  const [adminChatDraft, setAdminChatDraft] = useState("");
+  const [sendingAdminChat, setSendingAdminChat] = useState(false);
 
   const notify = (text, type = "success") => {
     setToast({ type, text });
@@ -189,7 +196,7 @@ export default function AdminPortal() {
 
   const loadAll = async () => {
     try {
-      const [dRes, sRes, tRes, cRes, subRes, exRes, apRes, anRes, nRes, setRes, fRes, salRes, stfRes, qpRes, rvRes, certRes] = await Promise.all([
+      const [dRes, sRes, tRes, cRes, subRes, exRes, apRes, anRes, nRes, setRes, fRes, salRes, stfRes, qpRes, rvRes, certRes, chatRes] = await Promise.all([
         api.get("/api/admin/dashboard"),
         api.get("/api/admin/students"),
         api.get("/api/admin/teachers"),
@@ -206,6 +213,7 @@ export default function AdminPortal() {
         api.get("/api/admin/question-papers").catch(() => ({ data: [] })),
         api.get("/api/admin/revaluations").catch(() => ({ data: [] })),
         api.get("/api/admin/certificates").catch(() => ({ data: [] })),
+        api.get("/api/admin/chats").catch(() => ({ data: [] })),
       ]);
       setDash(dRes.data);
       setStudents(sRes.data);
@@ -223,6 +231,11 @@ export default function AdminPortal() {
       setAdminPapers(qpRes.data || []);
       setRevals(rvRes.data || []);
       setCertificates(certRes.data || []);
+      const threads = chatRes.data || [];
+      setChatThreads(threads);
+      if (!selectedChatTeacher && threads.length > 0) {
+        openTeacherChat(threads[0]);
+      }
     } catch (e) {
       notify(e.response?.data?.detail || "Error loading admin data", "error");
     }
@@ -259,11 +272,45 @@ export default function AdminPortal() {
     }
   }, [tab, delType]);
 
+  const openTeacherChat = async (thread) => {
+    setSelectedChatTeacher(thread);
+    try {
+      const r = await api.get(`/api/admin/chats/${thread.teacher_id}`);
+      setSelectedChatMessages(r.data.messages || []);
+      setChatThreads((prev) =>
+        prev.map((x) => (x.teacher_id === thread.teacher_id ? { ...x, unread_count: 0 } : x))
+      );
+    } catch {}
+  };
+
+  const sendAdminChatReply = async (textOverride = null) => {
+    const msg = (textOverride ?? adminChatDraft).trim();
+    if (!msg || !selectedChatTeacher || sendingAdminChat) return;
+    setAdminChatDraft("");
+    setSendingAdminChat(true);
+    try {
+      const r = await api.post(`/api/admin/chats/${selectedChatTeacher.teacher_id}/reply`, { message: msg });
+      setSelectedChatMessages((prev) => [...prev, r.data]);
+      setChatThreads((prev) =>
+        prev.map((x) =>
+          x.teacher_id === selectedChatTeacher.teacher_id
+            ? { ...x, last_message: r.data.message, last_time_label: r.data.time_label, total_messages: (x.total_messages || 0) + 1 }
+            : x
+        )
+      );
+    } catch (e) {
+      notify(e.response?.data?.detail || "Could not send reply.", "error");
+    } finally {
+      setSendingAdminChat(false);
+    }
+  };
+
   const pendingCount = approvals.filter((a) => a.status === "PENDING").length;
   const pendingFeeCount = (feeData.pending_collections || []).length;
   const pendingSalaryCount = (salaryData.payouts || []).filter((p) => p.status === "PENDING").length;
   const pendingCertCount = certificates.filter((c) => c.status === "PENDING").length;
   const pendingRevalCount = revals.filter((r) => r.status === "PENDING").length;
+  const unreadChatCount = chatThreads.reduce((acc, t) => acc + (t.unread_count || 0), 0);
 
   const navItems = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -277,6 +324,7 @@ export default function AdminPortal() {
     { id: "fees", label: "Fee Approvals & Receipts", icon: IndianRupee, badge: pendingFeeCount },
     { id: "salaries", label: "Faculty Salaries", icon: Landmark, badge: pendingSalaryCount },
     { id: "papers", label: "Confidential QP PDFs", icon: ShieldCheck, badge: adminPapers.length },
+    { id: "chats", label: "Teacher Support Chat", icon: MessageSquare, badge: unreadChatCount },
     { id: "notifications", label: "WhatsApp & SMS Alerts", icon: Bell },
     { id: "announcements", label: "Official Circulars & News", icon: Megaphone },
     { id: "reports", label: "PDF & Excel Reports", icon: FileSpreadsheet },
@@ -2885,6 +2933,101 @@ export default function AdminPortal() {
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADMIN <-> TEACHER SUPPORT CHAT (WHATSAPP STYLE) */}
+      {tab === "chats" && (
+        <div className="grid lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col max-h-[580px]">
+            <div className="bg-[#075E54] text-white px-4 py-3 flex items-center justify-between">
+              <div className="font-bold text-sm">Faculty Query Threads</div>
+              <button
+                type="button"
+                onClick={async () => {
+                  const r = await api.get("/api/admin/chats");
+                  setChatThreads(r.data || []);
+                  if (selectedChatTeacher) await openTeacherChat(selectedChatTeacher);
+                }}
+                className="text-[11px] px-2.5 py-1 rounded bg-white/15 hover:bg-white/25 font-semibold"
+              >
+                Refresh
+              </button>
+            </div>
+            <div className="divide-y overflow-y-auto flex-1">
+              {chatThreads.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-400">No active teachers found.</div>
+              ) : (
+                chatThreads.map((t) => {
+                  const active = selectedChatTeacher?.teacher_id === t.teacher_id;
+                  return (
+                    <button
+                      key={t.teacher_id}
+                      type="button"
+                      onClick={() => openTeacherChat(t)}
+                      className={`w-full text-left px-4 py-3 flex items-center justify-between gap-2 transition ${
+                        active ? "bg-[#F0F2F5]" : "hover:bg-slate-50"
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-9 h-9 rounded-full bg-emerald-100 text-[#075E54] font-bold text-xs flex items-center justify-center shrink-0">
+                          {(t.teacher_name || "T").slice(0, 2).toUpperCase()}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="font-bold text-xs text-navy-900 truncate">{t.teacher_name}</div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {t.last_message || `${t.teacher_code} • ${t.specialization}`}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0 space-y-1">
+                        {t.last_time_label && <div className="text-[10px] text-slate-400">{t.last_time_label}</div>}
+                        {t.unread_count > 0 && (
+                          <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-full bg-[#25D366] text-white text-[10px] font-bold">
+                            {t.unread_count}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+
+          <div className="lg:col-span-8">
+            {selectedChatTeacher ? (
+              <WhatsAppChatBox
+                title={`${selectedChatTeacher.teacher_name} (${selectedChatTeacher.teacher_code})`}
+                subtitle={`${selectedChatTeacher.specialization}${selectedChatTeacher.phone ? ` • ${selectedChatTeacher.phone}` : ""}`}
+                avatarText={(selectedChatTeacher.teacher_name || "T").slice(0, 2).toUpperCase()}
+                messages={selectedChatMessages.map((m) => ({
+                  id: m.id,
+                  isMine: m.sender_role === "admin",
+                  senderName: m.sender_role === "admin" ? "You (Admin)" : m.sender_name,
+                  text: m.message,
+                  timeLabel: m.time_label,
+                  isRead: m.is_read,
+                }))}
+                draft={adminChatDraft}
+                onDraftChange={setAdminChatDraft}
+                onSend={(txt) => sendAdminChatReply(txt)}
+                sending={sendingAdminChat}
+                onRefresh={() => openTeacherChat(selectedChatTeacher)}
+                quickPrompts={[
+                  { label: "Approved", text: "Approved. You may proceed now." },
+                  { label: "Will Check & Update", text: "Received your query. Checking and updating shortly." },
+                ]}
+                placeholder={`Reply to ${selectedChatTeacher.teacher_name}...`}
+                emptyText={`Start a direct conversation with ${selectedChatTeacher.teacher_name}.`}
+                heightClass="h-[580px]"
+              />
+            ) : (
+              <div className="bg-white rounded-2xl border p-12 text-center text-sm text-slate-500">
+                Select a teacher from the left panel to view queries &amp; reply.
+              </div>
+            )}
           </div>
         </div>
       )}

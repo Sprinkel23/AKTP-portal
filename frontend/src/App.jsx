@@ -10,6 +10,7 @@ import StudentPortal from "./pages/StudentPortal";
 import ParentPortal from "./pages/ParentPortal";
 import VerifyMarksPage from "./pages/VerifyMarksPage";
 import ResultPortalPage from "./pages/ResultPortalPage";
+import QuizAttendPage from "./pages/QuizAttendPage";
 import EnquiryChatbotPage from "./pages/EnquiryChatbotPage";
 import AIChatWidget from "./components/AIChatWidget";
 
@@ -40,6 +41,7 @@ export default function App() {
           <Route path="/website" element={<HomePage />} />
           <Route path="/verify" element={<VerifyMarksPage />} />
           <Route path="/results" element={<ResultPortalPage />} />
+          <Route path="/quiz/:shareCode" element={<QuizAttendPage />} />
           <Route path="/enquiry" element={<EnquiryChatbotPage />} />
           <Route path="/login" element={<PortalHomePage />} />
           <Route path="/login/:role" element={<PortalHomePage />} />

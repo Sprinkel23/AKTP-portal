@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
-import { Bot, Send, Languages, ArrowLeft, Phone, Sparkles } from "lucide-react";
+import { Languages, ArrowLeft, Phone } from "lucide-react";
 import api from "../api/client";
+import WhatsAppChatBox from "../components/WhatsAppChatBox";
 
 const QUICK_ENQUIRIES = [
   {
@@ -128,75 +129,28 @@ export default function EnquiryChatbotPage() {
           </div>
         </div>
 
-        {/* Chat Container */}
-        <div className="flex-1 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col min-h-[460px]">
-          <div className="bg-slate-50 border-b px-4 py-2.5 flex items-center justify-between text-xs text-slate-600">
-            <div className="inline-flex items-center gap-1.5 font-semibold text-[#081B4B]">
-              <Bot className="w-4 h-4 text-[#C9A227]" /> AKTP Automatic Enquiry Chatbot
-            </div>
-            <div className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
-              <Sparkles className="w-3.5 h-3.5" /> Live Portal Knowledge Enabled
-            </div>
-          </div>
-
-          <div className="flex-1 p-4 sm:p-6 space-y-3 overflow-y-auto max-h-[520px] bg-white">
-            {messages.map((m, idx) => (
-              <div
-                key={idx}
-                className={`max-w-[88%] rounded-2xl px-4 py-3 text-xs sm:text-sm whitespace-pre-line leading-relaxed ${
-                  m.role === "user"
-                    ? "ml-auto bg-[#081B4B] text-white"
-                    : "mr-auto bg-slate-50 border border-slate-200 text-slate-800"
-                }`}
-              >
-                {m.text}
-                {m.mode && m.role === "assistant" && m.mode !== "SYSTEM" && (
-                  <div className="mt-1.5 text-[10px] text-slate-400 font-mono">Mode: {m.mode}</div>
-                )}
-              </div>
-            ))}
-            {sending && (
-              <div className="mr-auto rounded-2xl px-4 py-2.5 bg-slate-50 border text-xs text-slate-500 italic">
-                ಉತ್ತರ ಸಿದ್ಧಪಡಿಸಲಾಗುತ್ತಿದೆ / Preparing response...
-              </div>
-            )}
-          </div>
-
-          <div className="px-4 py-2.5 bg-slate-50 border-t flex flex-wrap gap-1.5">
-            {QUICK_ENQUIRIES.map((item) => (
-              <button
-                key={item.label}
-                type="button"
-                onClick={() => ask(item.q)}
-                className="text-[11px] px-3 py-1 rounded-full bg-white border border-blue-200 text-[#081B4B] hover:bg-blue-50 font-semibold"
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              ask();
-            }}
-            className="p-3 sm:p-4 bg-white border-t flex gap-2"
-          >
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask in English or ಕನ್ನಡ (e.g., ಫಲಿತಾಂಶ ಹೇಗೆ ನೋಡುವುದು? / How to pay fees?)..."
-              className="flex-1 rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#081B4B]"
-            />
-            <button
-              type="submit"
-              disabled={sending}
-              className="px-5 py-2.5 rounded-xl bg-[#081B4B] hover:bg-blue-800 text-white text-sm font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
-            >
-              <Send className="w-4 h-4" /> Ask AI
-            </button>
-          </form>
-        </div>
+        {/* WhatsApp-Style Chat Container */}
+        <WhatsAppChatBox
+          title="AK TUITION Official AI Assistant"
+          subtitle="Admissions, Results, Fees & Classes (English / ಕನ್ನಡ)"
+          avatarText="AK"
+          messages={messages.map((m, idx) => ({
+            id: idx,
+            isMine: m.role === "user",
+            senderName: m.role === "user" ? "You" : "AK Tuition AI",
+            text: m.text,
+            badge: m.role === "assistant" && m.mode && m.mode !== "SYSTEM" ? m.mode : null,
+            timeLabel: "Now",
+            isRead: true,
+          }))}
+          draft={input}
+          onDraftChange={setInput}
+          onSend={(txt) => ask(txt)}
+          sending={sending}
+          quickPrompts={QUICK_ENQUIRIES.map((item) => ({ label: item.label, text: item.q }))}
+          placeholder="Ask in English or ಕನ್ನಡ (e.g., ಫಲಿತಾಂಶ ಹೇಗೆ ನೋಡುವುದು? / How to pay fees?)..."
+          heightClass="min-h-[500px] h-[540px]"
+        />
       </main>
     </div>
   );

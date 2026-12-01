@@ -372,29 +372,44 @@ export default function StudentPortal() {
               {tests.map((t) => (
                 <div key={t.id} className="bg-white rounded-2xl p-5 shadow-sm border flex flex-col justify-between gap-3">
                   <div>
-                    <span className="text-xs font-bold text-royal-600">{t.subject_name}</span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs font-bold text-royal-600">{t.subject_name}</span>
+                      {t.share_code && t.quiz_link_enabled && (
+                        <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Quiz Link: {t.share_code}
+                        </span>
+                      )}
+                    </div>
                     <h4 className="font-bold text-navy-900 text-lg mt-0.5">{t.title}</h4>
                     <p className="text-xs text-slate-500 mt-1">{t.question_count} Questions • {t.total_marks} Marks • {t.duration_minutes} mins</p>
                     {t.instructions && <p className="text-xs text-slate-600 mt-2">{t.instructions}</p>}
                   </div>
                   <div className="flex flex-wrap gap-2 pt-2">
                     <button onClick={() => startTest(t.id)} className="px-4 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold">
-                      Start Practice Test
+                      Start Quiz / Practice Test
                     </button>
+                    {t.quiz_url && t.quiz_link_enabled && (
+                      <a
+                        href={t.quiz_url}
+                        className="px-3.5 py-2 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-800 text-xs font-bold"
+                      >
+                        Direct Quiz Link ↗
+                      </a>
+                    )}
                     {t.latest_attempt && t.latest_attempt.status === "EVALUATED" && t.allow_result_view && (
                       <button
                         onClick={async () => {
                           const res = await api.get(`/api/student/tests/attempts/${t.latest_attempt.id}/result`);
                           setTestResult(res.data);
                         }}
-                        className="px-4 py-2 rounded-xl bg-blue-50 text-royal-700 text-xs font-bold"
+                        className="px-4 py-2 rounded-xl bg-blue-50 text-royal-700 text-xs font-bold border border-blue-200"
                       >
-                        View Score ({t.latest_attempt.total_score}/{t.latest_attempt.max_score})
+                        Verified Score ({t.latest_attempt.total_score}/{t.latest_attempt.max_score})
                       </button>
                     )}
                     {t.latest_attempt && t.latest_attempt.status === "SUBMITTED" && (
-                      <span className="px-3 py-2 rounded-xl bg-amber-50 text-amber-800 text-xs font-semibold">
-                        Submitted • Awaiting Teacher Review
+                      <span className="px-3 py-2 rounded-xl bg-amber-50 text-amber-800 text-xs font-semibold border border-amber-200">
+                        Sent to Teacher • Awaiting Verification &amp; Publish
                       </span>
                     )}
                   </div>

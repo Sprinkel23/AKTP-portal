@@ -1037,6 +1037,109 @@ def run_verification():
         del_rec = client.delete(f"/api/admin/records/question_paper/{ai_qp_id}", headers=auth_header(admin_auth["access_token"]))
         assert del_rec.status_code == 200, del_rec.text
 
+        # Teacher <-> Admin Support Chat flow
+        t_chat_send = client.post(
+            "/api/teacher/chat",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={"message": "Hello Sir, can we schedule a Maths revision quiz this Friday?"},
+        )
+        assert t_chat_send.status_code == 200, t_chat_send.text
+        admin_threads = client.get("/api/admin/chats", headers=auth_header(admin_auth["access_token"])).json()
+        assert len(admin_threads) > 0 and any(t["unread_count"] >= 1 for t in admin_threads)
+        t_chat_id = t_chat_send.json()["teacher_id"]
+        a_chat_msgs = client.get(f"/api/admin/chats/{t_chat_id}", headers=auth_header(admin_auth["access_token"])).json()
+        assert any("Maths revision quiz" in m["message"] for m in a_chat_msgs["messages"])
+        a_reply = client.post(
+            f"/api/admin/chats/{t_chat_id}/reply",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"message": "Approved! Friday 4 PM slot confirmed."},
+        )
+        assert a_reply.status_code == 200, a_reply.text
+        t_chat_after = client.get("/api/teacher/chat", headers=auth_header(teacher_auth["access_token"])).json()
+        assert any("Friday 4 PM slot confirmed" in m["message"] for m in t_chat_after["messages"])
+
+        # Manual Answer Scheme + Shareable Quiz Link (/quiz/:code) + Student Submit + Teacher Verify & Publish
+        qz_create = client.post(
+            "/api/teacher/question-papers",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "title": "Friday Maths Revision Quiz",
+                "class_id": class10["id"],
+                "subject_id": target_es["subject_id"],
+                "duration_minutes": 20,
+                "total_marks": 5,
+                "evaluation_scheme": "Initial rubric",
+                "is_online_test": True,
+                "is_published": True,
+                "auto_evaluate_mcq": True,
+                "allow_result_view": False,
+                "quiz_link_enabled": True,
+                "questions": [
+                    {
+                        "question_type": "MCQ",
+                        "question_text": "What is 12 x 12?",
+                        "marks": 2,
+                        "order_index": 1,
+                        "options": [
+                            {"option_label": "A", "option_text": "144", "is_correct": True},
+                            {"option_label": "B", "option_text": "124", "is_correct": False},
+                        ],
+                    },
+                    {
+                        "question_type": "THREE_MARK",
+                        "question_text": "Define Pythagoras Theorem.",
+                        "marks": 3,
+                        "order_index": 2,
+                    },
+                ],
+            },
+        )
+        assert qz_create.status_code == 200, qz_create.text
+        qz_id = qz_create.json()["id"]
+        share_code = qz_create.json()["share_code"]
+        assert share_code and share_code.startswith("AKQZ-")
+
+        man_scheme = client.put(
+            f"/api/teacher/question-papers/{qz_id}/scheme",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "evaluation_scheme": "Manual Stepwise Scheme: Statement 1M + Formula 1M + Example 1M",
+                "items": [
+                    {"order_index": 2, "correct_answer": "a^2 + b^2 = c^2 in right triangle", "explanation": "State equation (2M) + Right angle note (1M)"}
+                ],
+            },
+        )
+        assert man_scheme.status_code == 200, man_scheme.text
+        assert client.get(f"/api/teacher/question-papers/{qz_id}/scheme-pdf", headers=auth_header(teacher_auth["access_token"])).content.startswith(b"%PDF")
+
+        pub_qz = client.get(f"/api/public/quiz/{share_code}")
+        assert pub_qz.status_code == 200 and pub_qz.json()["title"] == "Friday Maths Revision Quiz"
+        st_qz = client.get(f"/api/student/quizzes/by-code/{share_code}", headers=auth_header(student_auth["access_token"]))
+        assert st_qz.status_code == 200 and st_qz.json()["id"] == qz_id
+        st_start = client.post(f"/api/student/tests/{qz_id}/start", headers=auth_header(student_auth["access_token"]))
+        assert st_start.status_code == 200, st_start.text
+        att_id = st_start.json()["attempt_id"]
+        qs = st_start.json()["questions"]
+        mcq_opt = qs[0]["options"][0]["id"]
+        st_sub = client.post(
+            f"/api/student/tests/attempts/{att_id}/submit",
+            headers=auth_header(student_auth["access_token"]),
+            json={"answers": [{"question_id": qs[0]["id"], "selected_option_id": mcq_opt}, {"question_id": qs[1]["id"], "answer_text": "Hypotenuse square equals sum of other two sides squared."}]},
+        )
+        assert st_sub.status_code == 200 and st_sub.json()["status"] == "SUBMITTED"
+        t_attempts = client.get(f"/api/teacher/test-attempts?paper_id={qz_id}", headers=auth_header(teacher_auth["access_token"])).json()
+        assert len(t_attempts) == 1
+        subj_ans_id = [a["answer_id"] for a in t_attempts[0]["answers"] if a["question_type"] == "THREE_MARK"][0]
+        t_eval = client.post(
+            f"/api/teacher/test-attempts/{att_id}/evaluate",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={"evaluations": [{"answer_id": subj_ans_id, "marks_awarded": 3, "teacher_comment": "Well explained!"}], "teacher_feedback": "Verified & Published"},
+        )
+        assert t_eval.status_code == 200 and t_eval.json()["total_score"] == 5.0, t_eval.text
+        st_res = client.get(f"/api/student/tests/attempts/{att_id}/result", headers=auth_header(student_auth["access_token"]))
+        assert st_res.status_code == 200 and st_res.json()["total_score"] == 5.0
+        assert client.delete(f"/api/admin/records/question_paper/{qz_id}", headers=auth_header(admin_auth["access_token"])).status_code == 200
+
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")
 
 

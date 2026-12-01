@@ -349,6 +349,8 @@ class QuestionPaper(Base):
     staff_downloaded_at = Column(DateTime, nullable=True)
     staff_downloaded_by = Column(String(120), nullable=True)
     staff_download_count = Column(Integer, default=0, nullable=False)
+    share_code = Column(String(32), unique=True, nullable=True, index=True)
+    quiz_link_enabled = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     school_class = relationship("SchoolClass")
@@ -697,3 +699,19 @@ class StudentCertificate(Base):
     student = relationship("Student")
     created_by = relationship("User", foreign_keys=[created_by_user_id])
     reviewed_by = relationship("User", foreign_keys=[reviewed_by_user_id])
+
+
+class PortalChatMessage(Base):
+    __tablename__ = "portal_chat_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    teacher_id = Column(Integer, ForeignKey("teachers.id", ondelete="CASCADE"), nullable=False, index=True)
+    sender_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    sender_role = Column(String(24), nullable=False)  # teacher | admin
+    sender_name = Column(String(120), nullable=False)
+    message = Column(Text, nullable=False)
+    is_read_by_admin = Column(Boolean, default=False, nullable=False)
+    is_read_by_teacher = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
+
+    teacher = relationship("Teacher")

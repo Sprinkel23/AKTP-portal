@@ -28,6 +28,7 @@ from app.models import (
     Notification,
     Parent,
     Payment,
+    PortalChatMessage,
     Question,
     QuestionOption,
     QuestionPaper,
@@ -51,6 +52,7 @@ from app.schemas import (
     AdminFeeReviewRequest,
     AdminSalaryPayRequest,
     AnnouncementCreate,
+    ChatMessageCreate,
     ClassCreate,
     ClassSubjectAssign,
     ExaminationCreate,
@@ -3488,3 +3490,133 @@ def admin_delete_record_by_type(
     log_audit(db, current_user.id, "ADMIN_DELETE_RECORD", rtype, str(record_id), {"message": msg}, request)
     db.commit()
     return {"message": msg}
+
+
+# ---------------- ADMIN <-> TEACHER SUPPORT CHAT ----------------
+
+def _fmt_chat_ist(dt: Optional[datetime]) -> str:
+    if not dt:
+        return ""
+    ist = dt.replace(tzinfo=timezone.utc).astimezone(timezone(timedelta(hours=5, minutes=30)))
+    return ist.strftime("%d %b, %I:%M %p")
+
+
+@router.get("/chats")
+def admin_list_teacher_chats(
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    teachers = db.query(Teacher).filter(Teacher.is_active == True).order_by(Teacher.teacher_name.asc()).all()
+    threads = []
+    for t in teachers:
+        msgs = (
+            db.query(PortalChatMessage)
+            .filter(PortalChatMessage.teacher_id == t.id)
+            .order_by(PortalChatMessage.created_at.desc(), PortalChatMessage.id.desc())
+            .all()
+        )
+        unread = sum(1 for m in msgs if m.sender_role == "teacher" and not m.is_read_by_admin)
+        last = msgs[0] if msgs else None
+        threads.append({
+            "teacher_id": t.id,
+            "teacher_code": t.teacher_code,
+            "teacher_name": t.teacher_name,
+            "specialization": t.specialization or "Faculty",
+            "phone": t.phone or "",
+            "unread_count": unread,
+            "total_messages": len(msgs),
+            "last_message": last.message if last else None,
+            "last_sender_role": last.sender_role if last else None,
+            "last_time": last.created_at.isoformat() if last else None,
+            "last_time_label": _fmt_chat_ist(last.created_at) if last else "",
+        })
+    threads.sort(key=lambda x: (x["unread_count"] > 0, x["last_time"] or ""), reverse=True)
+    return threads
+
+
+@router.get("/chats/{teacher_id}")
+def admin_get_teacher_chat(
+    teacher_id: int,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    t = db.query(Teacher).filter(Teacher.id == teacher_id).first()
+    if not t:
+        raise HTTPException(status_code=404, detail="Teacher not found.")
+    rows = (
+        db.query(PortalChatMessage)
+        .filter(PortalChatMessage.teacher_id == t.id)
+        .order_by(PortalChatMessage.created_at.asc(), PortalChatMessage.id.asc())
+        .all()
+    )
+    unread = [m for m in rows if m.sender_role == "teacher" and not m.is_read_by_admin]
+    for m in unread:
+        m.is_read_by_admin = True
+    if unread:
+        db.commit()
+    return {
+        "teacher_id": t.id,
+        "teacher_code": t.teacher_code,
+        "teacher_name": t.teacher_name,
+        "messages": [
+            {
+                "id": m.id,
+                "teacher_id": m.teacher_id,
+                "sender_role": m.sender_role,
+                "sender_name": m.sender_name,
+                "message": m.message,
+                "is_read": m.is_read_by_teacher if m.sender_role == "admin" else m.is_read_by_admin,
+                "created_at": m.created_at.isoformat(),
+                "time_label": _fmt_chat_ist(m.created_at),
+            }
+            for m in rows
+        ],
+    }
+
+
+@router.post("/chats/{teacher_id}/reply")
+def admin_reply_teacher_chat(
+    teacher_id: int,
+    payload: ChatMessageCreate,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    t = db.query(Teacher).filter(Teacher.id == teacher_id).first()
+    if not t:
+        raise HTTPException(status_code=404, detail="Teacher not found.")
+    msg_text = payload.message.strip()
+    if not msg_text:
+        raise HTTPException(status_code=400, detail="Reply cannot be empty.")
+    row = PortalChatMessage(
+        teacher_id=t.id,
+        sender_user_id=current_user.id,
+        sender_role="admin",
+        sender_name=current_user.full_name or "AK Tuition Admin",
+        message=msg_text,
+        is_read_by_admin=True,
+        is_read_by_teacher=False,
+    )
+    db.add(row)
+    db.flush()
+    if t.phone:
+        send_notification(
+            db,
+            recipient_phone=t.phone,
+            channel="WHATSAPP",
+            notification_type="TEACHER_CHAT_REPLY",
+            message=f"AK TUITION Admin Reply: {msg_text}",
+            dedup_key=f"chat-reply-{row.id}",
+            recipient_user_id=t.user_id,
+        )
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id,
+        "teacher_id": row.teacher_id,
+        "sender_role": row.sender_role,
+        "sender_name": row.sender_name,
+        "message": row.message,
+        "is_read": False,
+        "created_at": row.created_at.isoformat(),
+        "time_label": _fmt_chat_ist(row.created_at),
+    }

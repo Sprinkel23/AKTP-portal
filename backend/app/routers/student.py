@@ -424,6 +424,9 @@ def list_available_tests(current_user: User = Depends(require_roles(["student"])
             "question_count": len(qp.questions),
             "instructions": qp.instructions,
             "allow_result_view": qp.allow_result_view,
+            "share_code": qp.share_code,
+            "quiz_link_enabled": bool(getattr(qp, "quiz_link_enabled", True)),
+            "quiz_url": f"https://aktp-portal.netlify.app/quiz/{qp.share_code}" if qp.share_code else None,
             "latest_attempt": {
                 "id": attempts[qp.id].id,
                 "status": attempts[qp.id].status,
@@ -438,17 +441,62 @@ def list_available_tests(current_user: User = Depends(require_roles(["student"])
     ]
 
 
+@router.get("/quizzes/by-code/{share_code}")
+def get_quiz_by_share_code(
+    share_code: str,
+    current_user: User = Depends(require_roles(["student"])),
+    db: Session = Depends(get_db),
+):
+    st = _get_student(current_user, db)
+    code = share_code.strip().upper()
+    qp = (
+        db.query(QuestionPaper)
+        .filter(QuestionPaper.share_code == code, QuestionPaper.is_published == True)
+        .first()
+    )
+    if not qp or not getattr(qp, "quiz_link_enabled", True):
+        raise HTTPException(status_code=404, detail="This Quiz link is disabled or does not exist.")
+    latest = (
+        db.query(StudentTestAttempt)
+        .filter(StudentTestAttempt.question_paper_id == qp.id, StudentTestAttempt.student_id == st.id)
+        .order_by(StudentTestAttempt.id.desc())
+        .first()
+    )
+    return {
+        "id": qp.id,
+        "share_code": qp.share_code,
+        "title": qp.title,
+        "class_name": f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
+        "subject_name": qp.subject.name if qp.subject else "",
+        "duration_minutes": qp.duration_minutes,
+        "total_marks": float(qp.total_marks),
+        "question_count": len(qp.questions),
+        "instructions": qp.instructions,
+        "allow_result_view": qp.allow_result_view,
+        "latest_attempt": {
+            "id": latest.id,
+            "status": latest.status,
+            "total_score": float(latest.total_score) if qp.allow_result_view else None,
+            "max_score": float(latest.max_score),
+            "submitted_at": latest.submitted_at.isoformat() if latest.submitted_at else None,
+        }
+        if latest
+        else None,
+    }
+
+
 @router.post("/tests/{paper_id}/start")
 def start_online_test(paper_id: int, current_user: User = Depends(require_roles(["student"])), db: Session = Depends(get_db)):
     st = _get_student(current_user, db)
     qp = db.query(QuestionPaper).filter(
         QuestionPaper.id == paper_id,
-        QuestionPaper.class_id == st.class_id,
-        QuestionPaper.is_online_test == True,
         QuestionPaper.is_published == True,
     ).first()
     if not qp:
-        raise HTTPException(status_code=404, detail="Practice test not available for your class.")
+        raise HTTPException(status_code=404, detail="Practice test / quiz not found.")
+    via_link = bool(getattr(qp, "quiz_link_enabled", True))
+    if not (via_link or (qp.is_online_test and qp.class_id == st.class_id)):
+        raise HTTPException(status_code=403, detail="Practice test not available for your class or link is paused.")
 
     attempt = (
         db.query(StudentTestAttempt)
@@ -558,7 +606,11 @@ def submit_online_test(
     return {
         "attempt_id": attempt.id,
         "status": attempt.status,
-        "message": "Test submitted successfully!" + (" Subjective questions await teacher evaluation." if needs_teacher_eval else ""),
+        "message": (
+            "Quiz sent to Teacher for verification & publishing!"
+            if needs_teacher_eval
+            else "Quiz submitted & verified! You can view your scorecard."
+        ),
         "total_score": float(attempt.total_score) if qp.allow_result_view else None,
         "max_score": float(attempt.max_score),
     }

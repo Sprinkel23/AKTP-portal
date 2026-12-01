@@ -18,9 +18,12 @@ import {
   Award,
   Check,
   ExternalLink,
+  MessageSquare,
+  Link2,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
 import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
+import WhatsAppChatBox from "../components/WhatsAppChatBox";
 import api, { downloadAuthorizedFile, openAuthorizedPdf } from "../api/client";
 
 const QUESTION_TYPES = [
@@ -135,12 +138,14 @@ export default function TeacherPortal() {
     is_published: true,
     auto_evaluate_mcq: true,
     allow_result_view: true,
+    quiz_link_enabled: true,
     questions: [
       {
         question_type: "MCQ",
         question_text: "",
         marks: 2,
         correct_answer: "A",
+        explanation: "",
         match_pairs: [{ left: "", right: "" }],
         options: [
           { option_label: "A", option_text: "", is_correct: true },
@@ -152,8 +157,14 @@ export default function TeacherPortal() {
     ],
   });
 
-  // Attempt evaluation state
+  // Attempt evaluation, Manual Scheme, & Admin Support Chat state
   const [evalMap, setEvalMap] = useState({});
+  const [quizDispatches, setQuizDispatches] = useState([]);
+  const [manualSchemeModal, setManualSchemeModal] = useState(null);
+  const [savingManualScheme, setSavingManualScheme] = useState(false);
+  const [teacherChat, setTeacherChat] = useState({ messages: [] });
+  const [chatDraft, setChatDraft] = useState("");
+  const [sendingChat, setSendingChat] = useState(false);
 
   // Add Student + Generated Credentials state
   const [studentModal, setStudentModal] = useState(false);
@@ -192,7 +203,7 @@ export default function TeacherPortal() {
 
   const loadAll = async () => {
     try {
-      const [dRes, clsRes, sRes, exRes, qpRes, attHistRes, atmpRes, feeRes, salRes, rvRes, certRes] = await Promise.all([
+      const [dRes, clsRes, sRes, exRes, qpRes, attHistRes, atmpRes, feeRes, salRes, rvRes, certRes, chatRes] = await Promise.all([
         api.get("/api/teacher/dashboard"),
         api.get("/api/teacher/classes"),
         api.get("/api/teacher/students"),
@@ -204,6 +215,7 @@ export default function TeacherPortal() {
         api.get("/api/teacher/salary").catch(() => ({ data: { bank_details: {}, payouts: [] } })),
         api.get("/api/teacher/revaluations").catch(() => ({ data: [] })),
         api.get("/api/teacher/certificates").catch(() => ({ data: [] })),
+        api.get("/api/teacher/chat").catch(() => ({ data: { messages: [] } })),
       ]);
       setDash(dRes.data);
       const loadedClasses = clsRes.data.classes || [];
@@ -218,6 +230,7 @@ export default function TeacherPortal() {
       setSalaryData(salRes.data || { bank_details: {}, payouts: [] });
       setRevals(rvRes.data || []);
       setCertificates(certRes.data || []);
+      setTeacherChat(chatRes.data || { messages: [] });
       if (salRes.data?.bank_details) {
         setBankForm((prev) => ({ ...prev, ...salRes.data.bank_details }));
       }
@@ -483,6 +496,28 @@ export default function TeacherPortal() {
     }
   };
 
+  const loadTeacherChat = async () => {
+    try {
+      const r = await api.get("/api/teacher/chat");
+      setTeacherChat(r.data || { messages: [] });
+    } catch {}
+  };
+
+  const sendTeacherChat = async (textOverride = null) => {
+    const msg = (textOverride ?? chatDraft).trim();
+    if (!msg || sendingChat) return;
+    setChatDraft("");
+    setSendingChat(true);
+    try {
+      const r = await api.post("/api/teacher/chat", { message: msg });
+      setTeacherChat((prev) => ({ ...prev, messages: [...(prev.messages || []), r.data] }));
+    } catch (err) {
+      notify(err.response?.data?.detail || "Could not send message to Admin.", "error");
+    } finally {
+      setSendingChat(false);
+    }
+  };
+
   const navItems = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "students", label: "All Students", icon: Users },
@@ -490,9 +525,10 @@ export default function TeacherPortal() {
     { id: "marks", label: "Marks Entry", icon: FileEdit },
     { id: "fees", label: "Student Fees", icon: IndianRupee },
     { id: "salary", label: "Salary & Bank", icon: Landmark },
-    { id: "papers", label: "Question Papers", icon: FilePlus2 },
-    { id: "evaluate", label: "Test Evaluation", icon: CheckCircle },
+    { id: "papers", label: "QP & Quiz Creator", icon: FilePlus2 },
+    { id: "evaluate", label: "Quiz Verification & Results", icon: CheckCircle },
     { id: "certificates", label: "Certificates", icon: Award },
+    { id: "chat", label: "Admin Support Chat", icon: MessageSquare },
     { id: "guide", label: "How to Use", icon: HelpCircle },
   ];
 
@@ -1664,7 +1700,7 @@ export default function TeacherPortal() {
                       : [],
                   })),
                 });
-                const okMsg = `Saved & Published Question Paper AKQP-${res.data.id} (${res.data.title})! Scroll below to download PDF.`;
+                const okMsg = `Saved & Published AKQP-${res.data.id} (${res.data.title})!${res.data.quiz_url ? ` Direct Quiz Link: ${res.data.quiz_url}` : ""}`;
                 setQpSaveMsg({ type: "success", text: okMsg });
                 notify(okMsg);
                 await loadAll();
@@ -1711,7 +1747,34 @@ export default function TeacherPortal() {
               <input type="number" required placeholder="Duration (mins)" value={qpForm.duration_minutes} onChange={(e) => setQpForm({ ...qpForm, duration_minutes: e.target.value })} className="rounded-lg border px-3 py-2" />
               <input type="number" required placeholder="Total Marks" value={qpForm.total_marks} onChange={(e) => setQpForm({ ...qpForm, total_marks: e.target.value })} className="rounded-lg border px-3 py-2" />
               <input placeholder="Watermark Text (e.g. AK TUITION)" value={qpForm.watermark_text || ""} onChange={(e) => setQpForm({ ...qpForm, watermark_text: e.target.value })} className="rounded-lg border px-3 py-2" />
-              <input placeholder="Evaluation Scheme" value={qpForm.evaluation_scheme} onChange={(e) => setQpForm({ ...qpForm, evaluation_scheme: e.target.value })} className="sm:col-span-2 lg:col-span-4 rounded-lg border px-3 py-2" />
+              <input placeholder="Evaluation Scheme (Overall Marking Guideline)" value={qpForm.evaluation_scheme} onChange={(e) => setQpForm({ ...qpForm, evaluation_scheme: e.target.value })} className="sm:col-span-2 lg:col-span-4 rounded-lg border px-3 py-2" />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 bg-emerald-50/70 border border-emerald-200 rounded-xl px-4 py-2.5 text-xs">
+              <label className="inline-flex items-center gap-2 font-bold text-[#081B4B] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(qpForm.is_online_test)}
+                  onChange={(e) => setQpForm({ ...qpForm, is_online_test: e.target.checked })}
+                />
+                Enable in Student Portal Quizzes
+              </label>
+              <label className="inline-flex items-center gap-2 font-bold text-emerald-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(qpForm.quiz_link_enabled)}
+                  onChange={(e) => setQpForm({ ...qpForm, quiz_link_enabled: e.target.checked })}
+                />
+                Generate Shareable Direct Quiz Link (/quiz/AKQZ-...)
+              </label>
+              <label className="inline-flex items-center gap-2 font-semibold text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(qpForm.allow_result_view)}
+                  onChange={(e) => setQpForm({ ...qpForm, allow_result_view: e.target.checked })}
+                />
+                Show Scorecard After Teacher Verification
+              </label>
             </div>
 
             <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-3 text-xs">
@@ -1931,6 +1994,32 @@ export default function TeacherPortal() {
                       </button>
                     </div>
                   )}
+
+                  {/* Manual Answer Scheme & Valuation Points per Question */}
+                  <div className="pt-2 border-t border-slate-200 grid sm:grid-cols-2 gap-2">
+                    {q.question_type !== "FILL_IN_BLANK" && (
+                      <input
+                        placeholder="Manual Model Answer / Key Points (Optional — included in Answer Scheme PDF)"
+                        value={q.correct_answer || ""}
+                        onChange={(e) => {
+                          const next = [...qpForm.questions];
+                          next[qIdx].correct_answer = e.target.value;
+                          setQpForm({ ...qpForm, questions: next });
+                        }}
+                        className="rounded border px-3 py-1.5 text-xs bg-white"
+                      />
+                    )}
+                    <input
+                      placeholder="Manual Stepwise Valuation Split (e.g. Definition: 1M, Formula: 1M)"
+                      value={q.explanation || ""}
+                      onChange={(e) => {
+                        const next = [...qpForm.questions];
+                        next[qIdx].explanation = e.target.value;
+                        setQpForm({ ...qpForm, questions: next });
+                      }}
+                      className={`rounded border px-3 py-1.5 text-xs bg-white ${q.question_type === "FILL_IN_BLANK" ? "sm:col-span-2" : ""}`}
+                    />
+                  </div>
                 </div>
               ))}
             </div>
@@ -1988,9 +2077,20 @@ export default function TeacherPortal() {
           <div className="grid sm:grid-cols-2 gap-4">
             {papers.map((p) => (
               <div key={p.id} className="bg-white rounded-2xl p-4 shadow-sm border flex justify-between items-start gap-3">
-                <div>
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2 mb-1">
                     <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-navy-900">AKQP-{p.id}</span>
+                    {p.share_code && (
+                      <span
+                        className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
+                          p.quiz_link_enabled
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-slate-100 text-slate-500 border-slate-200"
+                        }`}
+                      >
+                        Quiz: {p.share_code} ({p.quiz_link_enabled ? "LIVE" : "PAUSED"})
+                      </span>
+                    )}
                     <span className="text-[11px] font-semibold text-emerald-700">
                       Submitted: {p.submitted_at_label || new Date(p.created_at).toLocaleString()}
                     </span>
@@ -2000,7 +2100,47 @@ export default function TeacherPortal() {
                     {p.class_name} • {p.subject_name} • {p.exam_name ? `${p.exam_name} • ` : ""}{p.question_count} Questions • {p.total_marks} Marks ({p.duration_minutes} mins)
                     {p.watermark_text && <span className="ml-2 text-royal-700 font-semibold">• Watermark: {p.watermark_text}</span>}
                   </div>
-                  <div className="text-[11px] text-slate-400 mt-1">PDF embeds a Verification QR code on every page.</div>
+                  {p.quiz_url && (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const res = await api.post(`/api/teacher/question-papers/${p.id}/toggle-quiz-link`);
+                            notify(res.data.message);
+                            await loadAll();
+                          } catch (err) {
+                            notify(err.response?.data?.detail || "Could not update Quiz link.", "error");
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                          p.quiz_link_enabled
+                            ? "bg-emerald-600 text-white border-emerald-600"
+                            : "bg-white text-slate-700 border-slate-300"
+                        }`}
+                      >
+                        <Link2 className="w-3 h-3" /> {p.quiz_link_enabled ? "Quiz Link ON" : "Enable Quiz Link"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(p.quiz_url);
+                          notify(`Copied Student Quiz Link: ${p.quiz_url}`);
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-navy-900 border border-blue-200 text-[11px] font-bold"
+                      >
+                        <Copy className="w-3 h-3" /> Copy Quiz Link
+                      </button>
+                      <a
+                        href={`/quiz/${p.share_code}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold"
+                      >
+                        <ExternalLink className="w-3 h-3" /> Open
+                      </a>
+                    </div>
+                  )}
                 </div>
                 <div className="flex flex-col gap-1.5 shrink-0">
                   <button
@@ -2008,6 +2148,20 @@ export default function TeacherPortal() {
                     className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 text-white text-xs font-semibold"
                   >
                     <Download className="w-3.5 h-3.5" /> QP PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setManualSchemeModal({
+                        id: p.id,
+                        title: p.title,
+                        evaluation_scheme: p.evaluation_scheme || "",
+                        questions: (p.questions || []).map((q) => ({ ...q })),
+                      })
+                    }
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold"
+                  >
+                    Edit Manual Scheme
                   </button>
                   <button
                     type="button"
@@ -2029,7 +2183,7 @@ export default function TeacherPortal() {
                     onClick={() => openAuthorizedPdf(`/api/teacher/question-papers/${p.id}/scheme-pdf`, `AK_Answer_Scheme_AKQP_${p.id}.pdf`)}
                     className="inline-flex items-center justify-center gap-1 px-3 py-1 rounded-lg border border-navy-900 text-navy-900 text-[11px] font-bold"
                   >
-                    <Download className="w-3 h-3" /> Scheme PDF Only
+                    <Download className="w-3 h-3" /> Scheme PDF
                   </button>
                 </div>
               </div>
@@ -2096,19 +2250,38 @@ export default function TeacherPortal() {
                       teacher_comment: evalMap[ans.answer_id]?.teacher_comment ?? ans.teacher_comment ?? "",
                     }));
                     try {
-                      await api.post(`/api/teacher/test-attempts/${a.id}/evaluate`, { evaluations, teacher_feedback: "Evaluated by teacher." });
-                      notify("Evaluation saved & quiz result released to student.");
+                      const res = await api.post(`/api/teacher/test-attempts/${a.id}/evaluate`, { evaluations, teacher_feedback: "Verified & Published by Teacher." });
+                      setQuizDispatches(res.data.dispatches || []);
+                      notify(res.data.message || "Verified & published quiz result to student!");
                       loadAll();
                     } catch (err) {
                       notify(err.response?.data?.detail || "Error saving evaluation.", "error");
                     }
                   }}
-                  className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-xs font-bold"
+                  className="px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold shadow-sm"
                 >
-                  Save Review &amp; Release Quiz Result
+                  Verify &amp; Publish Quiz Result to Student
                 </button>
               </div>
             ))
+          )}
+          {quizDispatches.length > 0 && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2">
+              <div className="font-bold text-xs text-emerald-900">Quiz Publish Notification Links:</div>
+              <div className="flex flex-wrap gap-2">
+                {quizDispatches.map((d, idx) => (
+                  <a
+                    key={idx}
+                    href={d.whatsapp_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                  >
+                    Notify {d.student_code} on WhatsApp ({d.status}) ↗
+                  </a>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}
@@ -2735,6 +2908,53 @@ export default function TeacherPortal() {
         </div>
       )}
 
+      {/* TEACHER -> ADMIN SUPPORT CHAT (WHATSAPP STYLE) */}
+      {tab === "chat" && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl p-4 sm:p-5 border shadow-sm flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="font-bold text-navy-900 text-base">Direct Teacher ↔ Administrator Query Chat</h3>
+              <p className="text-xs text-slate-500">
+                Send timetable, syllabus, question paper, salary, or student enquiries directly to Admin G. Akash &amp; see instant replies.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={loadTeacherChat}
+              className="px-3.5 py-2 rounded-xl bg-[#075E54] text-white text-xs font-bold"
+            >
+              Sync Messages
+            </button>
+          </div>
+          <WhatsAppChatBox
+            title="Admin Support Desk (Director G. Akash)"
+            subtitle="Official AK Tuition Faculty Query Line • Online"
+            avatarText="GA"
+            messages={(teacherChat.messages || []).map((m) => ({
+              id: m.id,
+              isMine: m.sender_role === "teacher",
+              senderName: m.sender_role === "teacher" ? "You" : m.sender_name,
+              text: m.message,
+              timeLabel: m.time_label,
+              isRead: m.is_read,
+            }))}
+            draft={chatDraft}
+            onDraftChange={setChatDraft}
+            onSend={(txt) => sendTeacherChat(txt)}
+            sending={sendingChat}
+            onRefresh={loadTeacherChat}
+            quickPrompts={[
+              { label: "QP Approval Request", text: "Hello Sir, please review and approve my submitted Question Paper." },
+              { label: "Result Approval Query", text: "Hello Sir, subject marks are submitted for verification & publishing." },
+              { label: "Schedule / Leave Query", text: "Hello Sir, requesting a quick discussion regarding class schedule." },
+            ]}
+            placeholder="Write your query to Admin..."
+            emptyText="No messages with Admin yet. Send your first query below!"
+            heightClass="h-[540px]"
+          />
+        </div>
+      )}
+
       {/* HOW TO USE GUIDE */}
       {tab === "guide" && (
         <div className="bg-white rounded-2xl p-6 shadow-sm border space-y-5">
@@ -2772,6 +2992,100 @@ export default function TeacherPortal() {
                 <p className="text-xs text-slate-600 leading-relaxed">{card.desc}</p>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* MANUAL ANSWER SCHEME MODAL */}
+      {manualSchemeModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="bg-[#081B4B] text-white px-5 py-3.5 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm sm:text-base">Manual Answer Scheme Editor — AKQP-{manualSchemeModal.id}</h3>
+                <div className="text-[11px] text-amber-300">{manualSchemeModal.title}</div>
+              </div>
+              <button onClick={() => setManualSchemeModal(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-navy-900 mb-1">Overall Marking Scheme / Instructions</label>
+                <textarea
+                  rows={2}
+                  value={manualSchemeModal.evaluation_scheme}
+                  onChange={(e) => setManualSchemeModal({ ...manualSchemeModal, evaluation_scheme: e.target.value })}
+                  className="w-full rounded-lg border px-3 py-2"
+                  placeholder="Stepwise valuation split instructions..."
+                />
+              </div>
+              <div className="space-y-3">
+                {manualSchemeModal.questions.map((q, idx) => (
+                  <div key={q.id || idx} className="p-3 rounded-xl bg-slate-50 border space-y-2">
+                    <div className="font-bold text-navy-900">Q{idx + 1}. {q.question_text} ({q.marks}M)</div>
+                    <textarea
+                      rows={2}
+                      placeholder="Model Answer / Expected Key"
+                      value={q.correct_answer || ""}
+                      onChange={(e) => {
+                        const nextQs = [...manualSchemeModal.questions];
+                        nextQs[idx] = { ...nextQs[idx], correct_answer: e.target.value };
+                        setManualSchemeModal({ ...manualSchemeModal, questions: nextQs });
+                      }}
+                      className="w-full rounded-lg border px-3 py-1.5 bg-white"
+                    />
+                    <input
+                      placeholder="Stepwise Marking Points / Explanation"
+                      value={q.explanation || ""}
+                      onChange={(e) => {
+                        const nextQs = [...manualSchemeModal.questions];
+                        nextQs[idx] = { ...nextQs[idx], explanation: e.target.value };
+                        setManualSchemeModal({ ...manualSchemeModal, questions: nextQs });
+                      }}
+                      className="w-full rounded-lg border px-3 py-1.5 bg-white"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setManualSchemeModal(null)}
+                className="px-4 py-2 rounded-lg border text-xs font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingManualScheme}
+                onClick={async () => {
+                  setSavingManualScheme(true);
+                  try {
+                    const res = await api.put(`/api/teacher/question-papers/${manualSchemeModal.id}/scheme`, {
+                      evaluation_scheme: manualSchemeModal.evaluation_scheme,
+                      items: manualSchemeModal.questions.map((q) => ({
+                        question_id: q.id,
+                        order_index: q.order_index,
+                        correct_answer: q.correct_answer,
+                        explanation: q.explanation,
+                      })),
+                    });
+                    notify(res.data.message);
+                    const savedId = manualSchemeModal.id;
+                    setManualSchemeModal(null);
+                    await loadAll();
+                    await openAuthorizedPdf(`/api/teacher/question-papers/${savedId}/scheme-pdf`, `AK_Answer_Scheme_AKQP_${savedId}.pdf`);
+                  } catch (err) {
+                    notify(err.response?.data?.detail || "Could not save manual scheme.", "error");
+                  } finally {
+                    setSavingManualScheme(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-[#081B4B] text-white text-xs font-bold"
+              >
+                {savingManualScheme ? "Saving..." : "Save Manual Scheme & Open PDF"}
+              </button>
+            </div>
           </div>
         </div>
       )}

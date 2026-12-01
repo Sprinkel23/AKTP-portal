@@ -1,5 +1,6 @@
 import json
 import re
+import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
@@ -22,6 +23,7 @@ from app.models import (
     Mark,
     Parent,
     Payment,
+    PortalChatMessage,
     Question,
     QuestionOption,
     QuestionPaper,
@@ -42,6 +44,8 @@ from app.models import (
 from app.schemas import (
     AttemptEvaluationInput,
     AttendanceBulkCreate,
+    ChatMessageCreate,
+    ManualSchemeUpdateRequest,
     MarksBulkEntry,
     QuestionPaperCreate,
     RevaluationReviewRequest,
@@ -1477,6 +1481,13 @@ def _align_ai_questions_to_specs(
 def list_question_papers(current_user: User = Depends(require_roles(["teacher"])), db: Session = Depends(get_db)):
     t = _get_teacher(current_user, db)
     papers = db.query(QuestionPaper).filter(QuestionPaper.teacher_id == t.id).order_by(QuestionPaper.created_at.desc()).all()
+    changed = False
+    for qp in papers:
+        if not qp.share_code:
+            qp.share_code = f"AKQZ-{secrets.token_hex(3).upper()}"
+            changed = True
+    if changed:
+        db.commit()
     return [
         {
             "id": qp.id,
@@ -1490,9 +1501,26 @@ def list_question_papers(current_user: User = Depends(require_roles(["teacher"])
             "duration_minutes": qp.duration_minutes,
             "total_marks": float(qp.total_marks),
             "watermark_text": qp.watermark_text,
+            "evaluation_scheme": qp.evaluation_scheme or "",
             "question_count": len(qp.questions),
             "is_online_test": qp.is_online_test,
             "is_published": qp.is_published,
+            "allow_result_view": qp.allow_result_view,
+            "share_code": qp.share_code,
+            "quiz_link_enabled": bool(getattr(qp, "quiz_link_enabled", True)),
+            "quiz_url": f"https://aktp-portal.netlify.app/quiz/{qp.share_code}" if qp.share_code else None,
+            "questions": [
+                {
+                    "id": q.id,
+                    "order_index": q.order_index,
+                    "question_type": q.question_type,
+                    "question_text": q.question_text,
+                    "marks": float(q.marks),
+                    "correct_answer": q.correct_answer or "",
+                    "explanation": q.explanation or "",
+                }
+                for q in qp.questions
+            ],
             "created_at": qp.created_at.isoformat(),
             "submitted_at": qp.created_at.isoformat(),
             "submitted_at_label": _fmt_ist(qp.created_at),
@@ -1649,6 +1677,7 @@ def create_question_paper(
     if not subj:
         raise HTTPException(status_code=404, detail="Selected subject not found.")
 
+    share_code = f"AKQZ-{secrets.token_hex(3).upper()}"
     qp = QuestionPaper(
         title=payload.title.strip() or f"{subj.name} Question Paper",
         class_id=payload.class_id,
@@ -1665,6 +1694,8 @@ def create_question_paper(
         is_published=payload.is_published,
         auto_evaluate_mcq=payload.auto_evaluate_mcq,
         allow_result_view=payload.allow_result_view,
+        share_code=share_code,
+        quiz_link_enabled=payload.quiz_link_enabled,
     )
     db.add(qp)
     db.flush()
@@ -1704,7 +1735,13 @@ def create_question_paper(
     log_audit(db, current_user.id, "CREATE_QUESTION_PAPER", "question_paper", str(qp.id), {"title": qp.title}, request)
     db.commit()
     db.refresh(qp)
-    return {"id": qp.id, "title": qp.title}
+    return {
+        "id": qp.id,
+        "title": qp.title,
+        "share_code": qp.share_code,
+        "quiz_link_enabled": bool(qp.quiz_link_enabled),
+        "quiz_url": f"https://aktp-portal.netlify.app/quiz/{qp.share_code}" if qp.share_code else None,
+    }
 
 
 # ---------------- TEACHER FEE COLLECTION (PENDING ADMIN VERIFICATION) ----------------
@@ -2189,6 +2226,77 @@ def teacher_generate_answer_scheme_for_paper(
     }
 
 
+@router.put("/question-papers/{paper_id}/scheme")
+def teacher_update_manual_scheme(
+    paper_id: int,
+    payload: ManualSchemeUpdateRequest,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id, QuestionPaper.teacher_id == t.id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    if payload.evaluation_scheme is not None:
+        qp.evaluation_scheme = payload.evaluation_scheme.strip()
+    by_id = {q.id: q for q in qp.questions}
+    by_order = {q.order_index: q for q in qp.questions}
+    for item in payload.items or []:
+        q = by_id.get(item.question_id) if item.question_id else by_order.get(item.order_index)
+        if not q:
+            continue
+        if item.correct_answer is not None:
+            q.correct_answer = item.correct_answer.strip()
+        if item.explanation is not None:
+            q.explanation = item.explanation.strip()
+    db.commit()
+    return {
+        "id": qp.id,
+        "message": f"Manual Answer Scheme & Key Valuation Points saved for AKQP-{qp.id}.",
+    }
+
+
+@router.post("/question-papers/{paper_id}/toggle-quiz-link")
+def teacher_toggle_quiz_link(
+    paper_id: int,
+    enable: Optional[bool] = None,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id, QuestionPaper.teacher_id == t.id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    if not qp.share_code:
+        qp.share_code = f"AKQZ-{secrets.token_hex(3).upper()}"
+    next_state = (not bool(getattr(qp, "quiz_link_enabled", True))) if enable is None else bool(enable)
+    qp.quiz_link_enabled = next_state
+    if next_state:
+        qp.is_online_test = True
+        qp.is_published = True
+    quiz_url = f"https://aktp-portal.netlify.app/quiz/{qp.share_code}"
+    if next_state:
+        dispatch_group_workflow_event(
+            db,
+            event_type="QUIZ_LINK_ENABLED",
+            title="Live Quiz Link Enabled",
+            message=f"{t.teacher_name} enabled live Quiz Link for '{qp.title}' ({qp.school_class.name if qp.school_class else ''}): {quiz_url}",
+            entity_id=qp.share_code,
+        )
+    db.commit()
+    return {
+        "id": qp.id,
+        "share_code": qp.share_code,
+        "quiz_link_enabled": bool(qp.quiz_link_enabled),
+        "quiz_url": quiz_url,
+        "message": (
+            f"Direct Student Quiz Link ENABLED ({quiz_url}). Share this link with students!"
+            if next_state
+            else f"Direct Student Quiz Link paused for {qp.share_code}."
+        ),
+    }
+
+
 @router.get("/question-papers/{paper_id}/scheme-pdf")
 def teacher_download_answer_scheme_pdf(
     paper_id: int,
@@ -2302,8 +2410,45 @@ def evaluate_test_attempt(
     attempt.status = "EVALUATED"
     attempt.evaluated_by_user_id = current_user.id
     attempt.teacher_feedback = payload.teacher_feedback
+    qp = attempt.question_paper
+    qp.allow_result_view = True
+
+    st = attempt.student
+    dispatches = []
+    if st:
+        settings = get_or_create_settings(db)
+        msg = (
+            f"AK TUITION Quiz Result Published! Student: {st.student_name} ({st.student_code}), "
+            f"Quiz: {qp.title}, Verified Score: {float(attempt.total_score)}/{float(attempt.max_score)}. "
+            f"Log in to Student Portal or open quiz link to review verified answers."
+        )
+        phone = st.student_phone or st.parent_phone
+        if phone:
+            res = send_notification(
+                db,
+                recipient_phone=phone,
+                channel="WHATSAPP",
+                notification_type="QUIZ_RESULT_PUBLISHED",
+                message=msg,
+                dedup_key=f"quiz-eval-{attempt.id}-{st.id}",
+                recipient_user_id=st.user_id,
+                student_id=st.id,
+            )
+            dispatches.append({"student_code": st.student_code, "phone": phone, "status": res.status, **build_direct_links(phone, msg)})
+    dispatch_group_workflow_event(
+        db,
+        event_type="QUIZ_RESULT_VERIFIED",
+        title="Quiz Verified & Result Published",
+        message=f"{t.teacher_name} verified & published '{qp.title}' score ({float(attempt.total_score)}/{float(attempt.max_score)}) for {st.student_name if st else 'Student'}.",
+        entity_id=str(attempt.id),
+    )
     db.commit()
-    return {"message": "Evaluation saved.", "total_score": float(attempt.total_score)}
+    return {
+        "message": "Quiz verified & result published to Student Portal!",
+        "total_score": float(attempt.total_score),
+        "max_score": float(attempt.max_score),
+        "dispatches": dispatches,
+    }
 
 
 @router.get("/revaluations")
@@ -2454,3 +2599,74 @@ def teacher_delete_certificate(
     db.delete(cert)
     db.commit()
     return {"message": f"Certificate {cert.certificate_code} deleted."}
+
+
+# ---------------- TEACHER <-> ADMIN SUPPORT CHAT ----------------
+
+def _serialize_chat_msg(m: PortalChatMessage) -> dict:
+    return {
+        "id": m.id,
+        "teacher_id": m.teacher_id,
+        "sender_role": m.sender_role,
+        "sender_name": m.sender_name,
+        "message": m.message,
+        "is_read": m.is_read_by_admin if m.sender_role == "teacher" else m.is_read_by_teacher,
+        "created_at": m.created_at.isoformat(),
+        "time_label": _fmt_ist(m.created_at),
+    }
+
+
+@router.get("/chat")
+def teacher_get_chat_messages(
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    rows = (
+        db.query(PortalChatMessage)
+        .filter(PortalChatMessage.teacher_id == t.id)
+        .order_by(PortalChatMessage.created_at.asc(), PortalChatMessage.id.asc())
+        .all()
+    )
+    unread_admin = [m for m in rows if m.sender_role == "admin" and not m.is_read_by_teacher]
+    for m in unread_admin:
+        m.is_read_by_teacher = True
+    if unread_admin:
+        db.commit()
+    return {
+        "teacher_id": t.id,
+        "teacher_name": t.teacher_name,
+        "messages": [_serialize_chat_msg(m) for m in rows],
+    }
+
+
+@router.post("/chat")
+def teacher_send_chat_message(
+    payload: ChatMessageCreate,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    msg_text = payload.message.strip()
+    if not msg_text:
+        raise HTTPException(status_code=400, detail="Message cannot be empty.")
+    row = PortalChatMessage(
+        teacher_id=t.id,
+        sender_user_id=current_user.id,
+        sender_role="teacher",
+        sender_name=t.teacher_name,
+        message=msg_text,
+        is_read_by_admin=False,
+        is_read_by_teacher=True,
+    )
+    db.add(row)
+    dispatch_group_workflow_event(
+        db,
+        event_type="TEACHER_CHAT_QUERY",
+        title="Teacher Query to Admin",
+        message=f"{t.teacher_name}: {msg_text[:180]}",
+        entity_id=str(t.id),
+    )
+    db.commit()
+    db.refresh(row)
+    return _serialize_chat_msg(row)

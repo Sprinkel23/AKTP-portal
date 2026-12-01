@@ -158,21 +158,27 @@ export default function PortalLayout({ title, subtitle, navItems, activeTab, onS
           <span className="tracking-wider uppercase">AK TUITION • ACADEMIC, EXAMINATION &amp; ADMINISTRATION PORTAL</span>
           <span className="text-gold-400">Director: G. Akash, B.E.</span>
         </div>
-        <header className="bg-white border-b border-slate-300 px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <header className="bg-white/95 backdrop-blur border-b border-slate-200 shadow-sm px-6 py-3.5 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-20">
           <div>
-            <h1 className="text-lg sm:text-xl font-bold text-navy-900 tracking-tight">{title}</h1>
+            <h1 className="text-lg sm:text-xl font-extrabold text-[#081B4B] tracking-tight">{title}</h1>
             {subtitle && <p className="text-xs text-slate-500 font-medium">{subtitle}</p>}
           </div>
           <div className="flex items-center gap-2">
             <Link
+              to="/enquiry"
+              className="text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-lg border border-emerald-200 transition"
+            >
+              AI Support Chat
+            </Link>
+            <Link
               to="/results"
-              className="text-xs font-semibold text-navy-900 hover:bg-slate-100 px-3 py-1.5 rounded border border-slate-300"
+              className="text-xs font-semibold text-navy-900 hover:bg-slate-100 px-3 py-1.5 rounded-lg border border-slate-300 transition"
             >
               Results Portal
             </Link>
             <Link
               to="/website"
-              className="text-xs font-semibold text-white bg-navy-900 hover:bg-royal-600 px-3 py-1.5 rounded"
+              className="text-xs font-semibold text-white bg-[#081B4B] hover:bg-royal-600 px-3.5 py-1.5 rounded-lg shadow-sm transition"
             >
               Institution Home
             </Link>

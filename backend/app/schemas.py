@@ -258,7 +258,24 @@ class QuestionPaperCreate(BaseModel):
     is_published: bool = True
     auto_evaluate_mcq: bool = True
     allow_result_view: bool = True
+    quiz_link_enabled: bool = True
     questions: List[QuestionInput]
+
+
+class ManualSchemeItem(BaseModel):
+    question_id: Optional[int] = None
+    order_index: Optional[int] = None
+    correct_answer: Optional[str] = None
+    explanation: Optional[str] = None
+
+
+class ManualSchemeUpdateRequest(BaseModel):
+    evaluation_scheme: Optional[str] = None
+    items: List[ManualSchemeItem] = []
+
+
+class ChatMessageCreate(BaseModel):
+    message: str = Field(..., min_length=1, max_length=2000)
 
 
 class QuestionPaperAdminApproveRequest(BaseModel):

@@ -964,4 +964,32 @@ def submit_public_result_revaluation(payload: PublicRevaluationCreateRequest, db
         expected_marks=payload.expected_marks,
         reason=payload.reason,
     )
-    return {"item": item, "message": f"{item['request_type'].replace('_', ' ').title()} request submitted (#{item['id']}). Teacher/Staff/Admin will review it shortly."}
+    return {
+        "item": item,
+        "message": f"{item['request_type'].replace('_', ' ').title()} request submitted (#{item['id']}). Teacher/Staff/Admin will review it shortly.",
+    }
+
+
+@router.get("/quiz/{share_code}")
+def get_public_quiz_info(share_code: str, db: Session = Depends(get_db)):
+    qp = (
+        db.query(QuestionPaper)
+        .filter(func.upper(QuestionPaper.share_code) == share_code.strip().upper())
+        .first()
+    )
+    if not qp or not qp.is_published or not getattr(qp, "quiz_link_enabled", True):
+        raise HTTPException(status_code=404, detail="Quiz link is inactive or not found. Ask your Teacher to enable the quiz link.")
+    settings = get_or_create_settings(db)
+    return {
+        "id": qp.id,
+        "share_code": qp.share_code,
+        "title": qp.title,
+        "class_id": qp.class_id,
+        "class_name": f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
+        "subject_name": qp.subject.name if qp.subject else "",
+        "duration_minutes": qp.duration_minutes,
+        "total_marks": float(qp.total_marks),
+        "question_count": len(qp.questions),
+        "instructions": qp.instructions,
+        "tuition_name": settings.tuition_name,
+    }
