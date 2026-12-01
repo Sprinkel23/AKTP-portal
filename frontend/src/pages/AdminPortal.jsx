@@ -188,6 +188,11 @@ export default function AdminPortal() {
   const [selectedChatMessages, setSelectedChatMessages] = useState([]);
   const [adminChatDraft, setAdminChatDraft] = useState("");
   const [sendingAdminChat, setSendingAdminChat] = useState(false);
+  const [partnerAccounts, setPartnerAccounts] = useState([]);
+  const [partnerForm, setPartnerForm] = useState({ college_name: "", username: "", phone: "", email: "", password: "" });
+  const [partnerTargetMap, setPartnerTargetMap] = useState({});
+  const [partnerCreds, setPartnerCreds] = useState(null);
+  const [partnerDispatchResult, setPartnerDispatchResult] = useState(null);
 
   const notify = (text, type = "success") => {
     setToast({ type, text });
@@ -196,7 +201,7 @@ export default function AdminPortal() {
 
   const loadAll = async () => {
     try {
-      const [dRes, sRes, tRes, cRes, subRes, exRes, apRes, anRes, nRes, setRes, fRes, salRes, stfRes, qpRes, rvRes, certRes, chatRes] = await Promise.all([
+      const [dRes, sRes, tRes, cRes, subRes, exRes, apRes, anRes, nRes, setRes, fRes, salRes, stfRes, qpRes, rvRes, certRes, chatRes, prtRes] = await Promise.all([
         api.get("/api/admin/dashboard"),
         api.get("/api/admin/students"),
         api.get("/api/admin/teachers"),
@@ -214,6 +219,7 @@ export default function AdminPortal() {
         api.get("/api/admin/revaluations").catch(() => ({ data: [] })),
         api.get("/api/admin/certificates").catch(() => ({ data: [] })),
         api.get("/api/admin/chats").catch(() => ({ data: [] })),
+        api.get("/api/admin/partners").catch(() => ({ data: [] })),
       ]);
       setDash(dRes.data);
       setStudents(sRes.data);
@@ -231,6 +237,7 @@ export default function AdminPortal() {
       setAdminPapers(qpRes.data || []);
       setRevals(rvRes.data || []);
       setCertificates(certRes.data || []);
+      setPartnerAccounts(prtRes.data || []);
       const threads = chatRes.data || [];
       setChatThreads(threads);
       if (!selectedChatTeacher && threads.length > 0) {
@@ -1078,12 +1085,166 @@ export default function AdminPortal() {
           <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 text-xs text-amber-950 flex items-start gap-3">
             <ShieldCheck className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
             <div>
-              <div className="font-bold text-sm">Administrator Question Paper Review, Approval &amp; Secure Staff PIN Dispatch</div>
+              <div className="font-bold text-sm">Administrator Question Paper Review, Staff &amp; Partner College Dispatch</div>
               <p className="mt-0.5">
-                Preview submitted papers in standard VTU-style selectable format or light-watermarked PDF. Only when Admin clicks <strong>Approve &amp; Send Secure PIN to Staff</strong> does the paper unlock in Staff Portal with an auto-generated 6-digit PIN and download timestamp tracking.
+                Preview submitted papers in standard VTU-style selectable format or light-watermarked PDF. Approve for <strong>Staff Portal</strong> OR add another <strong>College / External Tuition</strong> below and issue a dedicated Secure PIN — their downloaded PDF automatically watermarks AK Tuition Sent Time &amp; Download Time.
               </p>
             </div>
           </div>
+
+          {/* Partner Colleges / External Tuitions Directory */}
+          <div className="bg-white rounded-2xl p-5 shadow-sm border space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-navy-900 text-base">Partner Colleges / External Tuitions Login Accounts</h3>
+                <p className="text-xs text-slate-500">
+                  Add external colleges or partner tuitions so they can log in under <strong>Partner College / Tuition</strong> and download dispatched Question Papers with a dedicated Secure PIN &amp; timestamp watermark.
+                </p>
+              </div>
+              <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-blue-50 text-navy-900 border border-blue-200">
+                {partnerAccounts.length} Registered
+              </span>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                try {
+                  const res = await api.post("/api/admin/partners", partnerForm);
+                  setPartnerCreds(res.data);
+                  setPartnerForm({ college_name: "", username: "", phone: "", email: "", password: "" });
+                  notify(res.data.message);
+                  loadAll();
+                } catch (err) {
+                  notify(err.response?.data?.detail || "Could not create partner college account.", "error");
+                }
+              }}
+              className="grid sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs"
+            >
+              <input
+                required
+                placeholder="College / Tuition Name"
+                value={partnerForm.college_name}
+                onChange={(e) => setPartnerForm({ ...partnerForm, college_name: e.target.value })}
+                className="lg:col-span-2 rounded-lg border px-3 py-2"
+              />
+              <input
+                required
+                placeholder="Username (e.g. siddaganga1)"
+                value={partnerForm.username}
+                onChange={(e) => setPartnerForm({ ...partnerForm, username: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              />
+              <input
+                required
+                placeholder="Mobile (+91...)"
+                value={partnerForm.phone}
+                onChange={(e) => setPartnerForm({ ...partnerForm, phone: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              />
+              <input
+                placeholder="Password (blank = Auto)"
+                value={partnerForm.password}
+                onChange={(e) => setPartnerForm({ ...partnerForm, password: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-lg bg-[#081B4B] hover:bg-blue-900 text-white font-bold"
+              >
+                + Add College Login
+              </button>
+            </form>
+
+            {partnerCreds && (
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="font-bold text-emerald-900">
+                    Partner Login Created: {partnerCreds.college_name} ({partnerCreds.partner_code})
+                  </div>
+                  <div className="text-emerald-800 mt-0.5">
+                    Username: <strong className="font-mono">{partnerCreds.username}</strong> • Password: <strong className="font-mono">{partnerCreds.partner_password}</strong> • Portal: <strong>/login/partner</strong>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const txt = `AK TUITION PARTNER COLLEGE PORTAL LOGIN\nCollege: ${partnerCreds.college_name} (${partnerCreds.partner_code})\nUsername: ${partnerCreds.username}\nPassword: ${partnerCreds.partner_password}\nLogin: ${window.location.origin}/login/partner`;
+                    navigator.clipboard?.writeText(txt);
+                    notify("Partner College login credentials copied!");
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-700 text-white font-bold"
+                >
+                  <Copy className="w-3.5 h-3.5" /> Copy Login Details
+                </button>
+              </div>
+            )}
+
+            {partnerAccounts.length > 0 && (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                {partnerAccounts.map((pa) => (
+                  <div key={pa.id} className="p-3 rounded-xl bg-slate-50 border flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-navy-900 truncate">{pa.college_name}</div>
+                      <div className="text-[11px] text-slate-600 truncate">
+                        <span className="font-mono font-semibold">{pa.partner_code}</span> • @{pa.username} • {pa.phone}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        title="Reset Password"
+                        onClick={async () => {
+                          const r = await api.post(`/api/admin/partners/${pa.id}/reset-credentials`);
+                          setPartnerCreds(r.data);
+                          notify(`New password generated for ${pa.college_name}`);
+                        }}
+                        className="p-1.5 rounded border bg-white text-navy-900 hover:bg-blue-50"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title="Delete Partner Account"
+                        onClick={async () => {
+                          if (!window.confirm(`Delete partner college account '${pa.college_name}'?`)) return;
+                          await api.delete(`/api/admin/partners/${pa.id}?hard_delete=true`);
+                          notify(`Deleted ${pa.college_name}`);
+                          loadAll();
+                        }}
+                        className="p-1.5 rounded border bg-white text-red-600 hover:bg-red-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {partnerDispatchResult && (
+            <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 text-xs flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-bold text-navy-900">{partnerDispatchResult.message}</div>
+                <div className="text-slate-600 mt-0.5">
+                  Sent Time: <strong>{partnerDispatchResult.dispatch?.sent_at_label}</strong> • Secure Partner PIN: <strong className="font-mono">{partnerDispatchResult.dispatch?.secure_pin}</strong>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {partnerDispatchResult.whatsapp_share_url && (
+                  <a
+                    href={partnerDispatchResult.whatsapp_share_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-bold"
+                  >
+                    Share PIN on WhatsApp ↗
+                  </a>
+                )}
+              </div>
+            </div>
+          )}
 
           {(qpDispatches.length > 0 || qpGroupResult) && (
             <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2.5 text-xs">
@@ -1265,6 +1426,76 @@ export default function AdminPortal() {
                       >
                         <KeyRound className="w-3.5 h-3.5" /> Generate New PIN
                       </button>
+                    )}
+                  </div>
+
+                  {/* Separate Download & Secure PIN for Another College / External Tuition */}
+                  <div className="pt-2.5 mt-2 border-t border-slate-200 space-y-2">
+                    <div className="text-[11px] font-bold text-navy-900">
+                      Separate Download for Another College / External Tuition
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <select
+                        value={partnerTargetMap[p.id] || (partnerAccounts[0] ? String(partnerAccounts[0].id) : "")}
+                        onChange={(e) => setPartnerTargetMap({ ...partnerTargetMap, [p.id]: e.target.value })}
+                        className="flex-1 min-w-[160px] rounded-lg border px-2.5 py-1.5 text-xs bg-white"
+                      >
+                        {partnerAccounts.length === 0 ? (
+                          <option value="">Add a Partner College above first</option>
+                        ) : (
+                          partnerAccounts.map((pa) => (
+                            <option key={pa.id} value={pa.id}>
+                              {pa.college_name} ({pa.partner_code})
+                            </option>
+                          ))
+                        )}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={partnerAccounts.length === 0}
+                        onClick={async () => {
+                          const targetId = Number(partnerTargetMap[p.id] || partnerAccounts[0]?.id);
+                          if (!targetId) return;
+                          try {
+                            const res = await api.post(`/api/admin/question-papers/${p.id}/dispatch-partner`, {
+                              partner_user_id: targetId,
+                              send_notifications: true,
+                            });
+                            notify(res.data.message);
+                            setPartnerDispatchResult(res.data);
+                            loadAll();
+                          } catch (err) {
+                            notify(err.response?.data?.detail || "Could not dispatch to partner college.", "error");
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold disabled:opacity-50"
+                      >
+                        Send to College &amp; Create PIN
+                      </button>
+                    </div>
+                    {(p.partner_dispatches || []).length > 0 && (
+                      <div className="space-y-1.5">
+                        {p.partner_dispatches.map((pd) => (
+                          <div key={pd.id} className="p-2 rounded-lg bg-teal-50 border border-teal-200 text-[11px] flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <span className="font-bold text-teal-950">{pd.college_name}</span> • PIN: <strong className="font-mono text-teal-800">{pd.secure_pin}</strong>
+                              <div className="text-[10px] text-teal-800">
+                                Sent: {pd.sent_at_label} | {pd.downloaded_at_label ? `Downloaded: ${pd.downloaded_at_label} (${pd.download_count}x)` : "Not yet downloaded"}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(pd.secure_pin);
+                                notify(`Copied Partner PIN ${pd.secure_pin} for ${pd.college_name}`);
+                              }}
+                              className="px-2 py-1 rounded bg-teal-700 text-white text-[10px] font-bold"
+                            >
+                              Copy PIN
+                            </button>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
                 </div>

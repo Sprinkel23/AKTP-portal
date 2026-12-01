@@ -27,6 +27,7 @@ from app.models import (
     Mark,
     Notification,
     Parent,
+    PartnerPaperDispatch,
     Payment,
     PortalChatMessage,
     Question,
@@ -50,6 +51,7 @@ from app.models import (
 )
 from app.schemas import (
     AdminFeeReviewRequest,
+    AdminPartnerDispatchRequest,
     AdminSalaryPayRequest,
     AnnouncementCreate,
     ChatMessageCreate,
@@ -62,6 +64,7 @@ from app.schemas import (
     NotificationDispatchRequest,
     OfficialCircularSendRequest,
     ParentConsentUpdate,
+    PartnerAccountCreate,
     PaymentCreate,
     PublishAllResultsRequest,
     QuestionPaperAdminApproveRequest,
@@ -2820,12 +2823,138 @@ def toggle_or_delete_staff(
     return {"id": u.id, "is_active": u.is_active, "message": "Staff account status updated."}
 
 
+# ---------------- PARTNER COLLEGE / EXTERNAL TUITION ACCOUNTS ----------------
+
+@router.get("/partners")
+def list_partner_colleges(db: Session = Depends(get_db)):
+    role = db.query(Role).filter(Role.name == "partner").first()
+    if not role:
+        return []
+    users = db.query(User).filter(User.role_id == role.id).order_by(User.id.asc()).all()
+    return [
+        {
+            "id": u.id,
+            "partner_code": f"PRT-{u.id:03d}",
+            "college_name": u.full_name,
+            "username": u.username,
+            "phone": u.phone,
+            "email": u.email,
+            "is_active": u.is_active,
+            "created_at": u.created_at.isoformat() if u.created_at else None,
+        }
+        for u in users
+    ]
+
+
+@router.post("/partners")
+def create_partner_college(
+    payload: PartnerAccountCreate,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    uname = payload.username.strip().lower()
+    if not uname:
+        raise HTTPException(status_code=400, detail="Enter a username for the partner college/tuition.")
+    if db.query(User).filter(func.lower(User.username) == uname).first():
+        raise HTTPException(status_code=400, detail="Username is already taken.")
+    role = db.query(Role).filter(Role.name == "partner").first()
+    if not role:
+        role = Role(name="partner", description="External partner college or tuition centre account")
+        db.add(role)
+        db.flush()
+    pwd = (payload.password or "").strip() or generate_unique_password("PR")
+    u = User(
+        role_id=role.id,
+        username=uname,
+        full_name=payload.college_name.strip(),
+        phone=payload.phone.strip(),
+        email=(payload.email or "").strip() or None,
+        password_hash=hash_password(pwd),
+        is_active=True,
+    )
+    db.add(u)
+    db.flush()
+    log_audit(db, current_user.id, "CREATE_PARTNER_COLLEGE", "user", str(u.id), {"username": uname, "college": u.full_name}, request)
+    db.commit()
+    return {
+        "id": u.id,
+        "partner_code": f"PRT-{u.id:03d}",
+        "college_name": u.full_name,
+        "username": u.username,
+        "phone": u.phone,
+        "partner_password": pwd,
+        "message": f"Partner College/Tuition '{u.full_name}' added! Login ID: {u.username} | Password: {pwd}",
+    }
+
+
+@router.post("/partners/{user_id}/reset-credentials")
+def reset_partner_credentials(
+    user_id: int,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    role = db.query(Role).filter(Role.name == "partner").first()
+    u = db.query(User).filter(User.id == user_id, User.role_id == (role.id if role else -1)).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="Partner college/tuition account not found.")
+    new_pwd = generate_unique_password("PR")
+    u.password_hash = hash_password(new_pwd)
+    log_audit(db, current_user.id, "RESET_PARTNER_CREDENTIALS", "user", str(u.id), {"username": u.username}, request)
+    db.commit()
+    return {
+        "id": u.id,
+        "partner_code": f"PRT-{u.id:03d}",
+        "college_name": u.full_name,
+        "username": u.username,
+        "partner_password": new_pwd,
+    }
+
+
+@router.delete("/partners/{user_id}")
+def toggle_or_delete_partner(
+    user_id: int,
+    hard_delete: bool = False,
+    request: Request = None,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    role = db.query(Role).filter(Role.name == "partner").first()
+    u = db.query(User).filter(User.id == user_id, User.role_id == (role.id if role else -1)).first()
+    if not u:
+        raise HTTPException(status_code=404, detail="Partner college/tuition account not found.")
+    if hard_delete:
+        db.query(PartnerPaperDispatch).filter(PartnerPaperDispatch.partner_user_id == u.id).delete()
+        db.query(AuditLog).filter(AuditLog.user_id == u.id).update({"user_id": None})
+        db.query(Notification).filter(Notification.recipient_user_id == u.id).update({"recipient_user_id": None})
+        db.delete(u)
+        db.commit()
+        return {"message": f"Partner account '{u.full_name}' permanently deleted."}
+    u.is_active = not u.is_active
+    log_audit(db, current_user.id, "TOGGLE_PARTNER_ACTIVE", "user", str(u.id), {"is_active": u.is_active}, request)
+    db.commit()
+    return {"id": u.id, "is_active": u.is_active, "message": "Partner account status updated."}
+
+
 # ---------------- QUESTION PAPERS (CONFIDENTIAL ADMIN DOWNLOAD) ----------------
 
 @router.get("/question-papers")
 def admin_list_question_papers(db: Session = Depends(get_db)):
     papers = db.query(QuestionPaper).order_by(QuestionPaper.created_at.desc()).all()
     teacher_map = {t.id: t.teacher_name for t in db.query(Teacher).all()}
+    partner_dispatches = db.query(PartnerPaperDispatch).order_by(PartnerPaperDispatch.sent_at.desc()).all()
+    disp_by_paper = {}
+    for pd in partner_dispatches:
+        disp_by_paper.setdefault(pd.question_paper_id, []).append({
+            "id": pd.id,
+            "partner_user_id": pd.partner_user_id,
+            "college_name": pd.college_name,
+            "secure_pin": pd.secure_pin,
+            "sent_at_label": _fmt_ist(pd.sent_at),
+            "downloaded_at_label": _fmt_ist(pd.downloaded_at) if pd.downloaded_at else None,
+            "download_count": int(pd.download_count or 0),
+        })
     return [
         {
             "id": qp.id,
@@ -2849,6 +2978,7 @@ def admin_list_question_papers(db: Session = Depends(get_db)):
             "staff_downloaded_at_label": _fmt_ist(qp.staff_downloaded_at) if getattr(qp, "staff_downloaded_at", None) else None,
             "staff_downloaded_by": getattr(qp, "staff_downloaded_by", None),
             "staff_download_count": int(getattr(qp, "staff_download_count", 0) or 0),
+            "partner_dispatches": disp_by_paper.get(qp.id, []),
             "questions": [
                 {
                     "id": q.id,
@@ -3003,6 +3133,120 @@ def admin_send_question_paper_to_group(
         "whatsapp_group_share_url": f"https://wa.me/?text={quote(grp_text)}",
         "group_dispatch": gd,
         "message": f"Question paper AKQP-{qp.id} (PIN {qp.staff_download_pin}) sent to Group & ready for WhatsApp Group tap-share!",
+    }
+
+
+@router.post("/question-papers/{paper_id}/dispatch-partner")
+def admin_dispatch_qp_to_partner_college(
+    paper_id: int,
+    payload: AdminPartnerDispatchRequest,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from urllib.parse import quote
+
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    partner_role = db.query(Role).filter(Role.name == "partner").first()
+    partner_user = (
+        db.query(User)
+        .filter(User.id == payload.partner_user_id, User.role_id == (partner_role.id if partner_role else -1))
+        .first()
+    )
+    if not partner_user:
+        raise HTTPException(status_code=404, detail="Partner college/tuition account not found.")
+
+    disp = (
+        db.query(PartnerPaperDispatch)
+        .filter(
+            PartnerPaperDispatch.question_paper_id == qp.id,
+            PartnerPaperDispatch.partner_user_id == partner_user.id,
+        )
+        .first()
+    )
+    now_utc = datetime.utcnow()
+    if not disp:
+        pin = "".join(secrets.choice("0123456789") for _ in range(6))
+        disp = PartnerPaperDispatch(
+            question_paper_id=qp.id,
+            partner_user_id=partner_user.id,
+            college_name=partner_user.full_name,
+            secure_pin=pin,
+            sent_at=now_utc,
+            sent_by_user_id=current_user.id,
+            remarks=payload.remarks,
+        )
+        db.add(disp)
+        db.flush()
+    else:
+        if payload.regenerate_pin or not disp.secure_pin:
+            disp.secure_pin = "".join(secrets.choice("0123456789") for _ in range(6))
+        disp.college_name = partner_user.full_name
+        disp.sent_at = now_utc
+        disp.sent_by_user_id = current_user.id
+        if payload.remarks:
+            disp.remarks = payload.remarks
+
+    sent_at_label = _fmt_ist(disp.sent_at)
+    cls_lbl = f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else ""
+    sb_lbl = qp.subject.name if qp.subject else ""
+    msg = (
+        f"AK TUITION - PARTNER COLLEGE QUESTION PAPER DISPATCH\n"
+        f"To: {partner_user.full_name} ({partner_user.username})\n"
+        f"Paper: {qp.title} (AKQP-{qp.id})\n"
+        f"Class/Subject: {cls_lbl} • {sb_lbl}\n"
+        f"Sent Time: {sent_at_label}\n"
+        f"Secure Partner Download PIN: {disp.secure_pin}\n"
+        f"Partner Portal Login: https://aktp-backend-production.up.railway.app/login/partner"
+    )
+
+    dispatches = []
+    if payload.send_notifications and partner_user.phone:
+        clean_p = partner_user.phone.strip()
+        ts = int(now_utc.timestamp())
+        send_notification(
+            db,
+            recipient_phone=clean_p,
+            channel="WHATSAPP",
+            notification_type="PARTNER_QP_PIN",
+            message=msg,
+            dedup_key=f"PARTNER_QP_{qp.id}_{partner_user.id}_{ts}",
+            recipient_user_id=partner_user.id,
+        )
+        dispatches.append({"college_name": partner_user.full_name, "phone": clean_p, **build_direct_links(clean_p, msg)})
+
+    dispatch_group_workflow_event(
+        db,
+        event_type="PARTNER_QP_DISPATCHED",
+        title=f"QP Sent to Partner College (AKQP-{qp.id})",
+        message=f"Admin sent '{qp.title}' to {partner_user.full_name} at {sent_at_label}.",
+        entity_id=str(disp.id),
+    )
+    log_audit(
+        db,
+        current_user.id,
+        "ADMIN_DISPATCH_QP_PARTNER",
+        "partner_paper_dispatch",
+        str(disp.id),
+        {"paper_id": qp.id, "partner_user_id": partner_user.id, "college": partner_user.full_name},
+        request,
+    )
+    db.commit()
+    return {
+        "dispatch": {
+            "id": disp.id,
+            "partner_user_id": partner_user.id,
+            "college_name": disp.college_name,
+            "secure_pin": disp.secure_pin,
+            "sent_at_label": sent_at_label,
+            "downloaded_at_label": _fmt_ist(disp.downloaded_at) if disp.downloaded_at else None,
+            "download_count": int(disp.download_count or 0),
+        },
+        "dispatches": dispatches,
+        "whatsapp_share_url": f"https://wa.me/?text={quote(msg)}",
+        "message": f"Question paper AKQP-{qp.id} sent to {partner_user.full_name}! Partner Download PIN: {disp.secure_pin}",
     }
 
 

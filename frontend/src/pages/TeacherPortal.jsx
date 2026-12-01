@@ -2124,8 +2124,9 @@ export default function TeacherPortal() {
                       <button
                         type="button"
                         onClick={() => {
-                          navigator.clipboard?.writeText(p.quiz_url);
-                          notify(`Copied Student Quiz Link: ${p.quiz_url}`);
+                          const shareUrl = `${window.location.origin}/quiz/${p.share_code}`;
+                          navigator.clipboard?.writeText(shareUrl);
+                          notify(`Copied Student Quiz Link: ${shareUrl}`);
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-navy-900 border border-blue-200 text-[11px] font-bold"
                       >

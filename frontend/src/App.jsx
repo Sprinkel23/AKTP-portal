@@ -6,6 +6,7 @@ import PortalHomePage from "./pages/PortalHomePage";
 import AdminPortal from "./pages/AdminPortal";
 import TeacherPortal from "./pages/TeacherPortal";
 import StaffPortal from "./pages/StaffPortal";
+import PartnerPortal from "./pages/PartnerPortal";
 import StudentPortal from "./pages/StudentPortal";
 import ParentPortal from "./pages/ParentPortal";
 import VerifyMarksPage from "./pages/VerifyMarksPage";
@@ -58,6 +59,14 @@ export default function App() {
             element={
               <ProtectedRoute allowedRole="staff">
                 <StaffPortal />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/partner/*"
+            element={
+              <ProtectedRoute allowedRole="partner">
+                <PartnerPortal />
               </ProtectedRoute>
             }
           />

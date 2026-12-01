@@ -715,3 +715,22 @@ class PortalChatMessage(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
     teacher = relationship("Teacher")
+
+
+class PartnerPaperDispatch(Base):
+    __tablename__ = "partner_paper_dispatches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    question_paper_id = Column(Integer, ForeignKey("question_papers.id", ondelete="CASCADE"), nullable=False, index=True)
+    partner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    college_name = Column(String(180), nullable=False)
+    secure_pin = Column(String(16), nullable=False)
+    sent_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    sent_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    downloaded_at = Column(DateTime, nullable=True)
+    download_count = Column(Integer, default=0, nullable=False)
+    last_downloaded_ip = Column(String(64), nullable=True)
+    remarks = Column(Text, nullable=True)
+
+    question_paper = relationship("QuestionPaper")
+    partner_user = relationship("User", foreign_keys=[partner_user_id])

@@ -6,7 +6,7 @@ import { useAuth } from "../context/AuthContext";
 
 export default function QuizAttendPage() {
   const { shareCode } = useParams();
-  const { user, login, logout } = useAuth();
+  const { user, loginSuccess, logout } = useAuth();
   const [publicInfo, setPublicInfo] = useState(null);
   const [quizMeta, setQuizMeta] = useState(null);
   const [activeAttempt, setActiveAttempt] = useState(null);
@@ -56,11 +56,11 @@ export default function QuizAttendPage() {
     setErr("");
     try {
       const res = await api.post("/api/auth/login", {
-        username: loginForm.username.trim(),
+        identifier: loginForm.username.trim(),
         password: loginForm.password,
-        expected_role: "student",
+        portal_role: "student",
       });
-      login(res.data);
+      loginSuccess(res.data.access_token, res.data.user);
     } catch (e2) {
       setErr(e2.response?.data?.detail || "Invalid Student ID or Password.");
     } finally {

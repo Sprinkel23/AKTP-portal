@@ -64,6 +64,12 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
             if stf_role:
                 user = db.query(User).filter(User.id == int(stf_m.group(1)), User.role_id == stf_role.id).first()
     if not user:
+        prt_m = re.match(r"^prt-?(\d+)$", ident.strip(), re.I)
+        if prt_m:
+            prt_role = db.query(Role).filter(Role.name == "partner").first()
+            if prt_role:
+                user = db.query(User).filter(User.id == int(prt_m.group(1)), User.role_id == prt_role.id).first()
+    if not user:
         digits = "".join(ch for ch in ident if ch.isdigit())
         if len(digits) >= 10:
             tail10 = digits[-10:]

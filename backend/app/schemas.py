@@ -285,6 +285,21 @@ class QuestionPaperAdminApproveRequest(BaseModel):
     remarks: Optional[str] = None
 
 
+class PartnerAccountCreate(BaseModel):
+    college_name: str
+    username: str
+    phone: str
+    email: Optional[str] = None
+    password: Optional[str] = None
+
+
+class AdminPartnerDispatchRequest(BaseModel):
+    partner_user_id: int
+    regenerate_pin: bool = False
+    send_notifications: bool = True
+    remarks: Optional[str] = None
+
+
 class TestAnswerSubmit(BaseModel):
     question_id: int
     selected_option_id: Optional[int] = None

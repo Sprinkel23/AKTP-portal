@@ -8,6 +8,7 @@ const TABS = [
   { id: "parent", label: "Parent Portal" },
   { id: "teacher", label: "Teacher Portal" },
   { id: "staff", label: "Staff Portal" },
+  { id: "partner", label: "Partner College / Tuition" },
   { id: "admin", label: "Admin Portal" },
 ];
 
@@ -56,6 +57,8 @@ export default function PortalHomePage() {
 
   const [adminUser, setAdminUser] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
+  const [partnerUser, setPartnerUser] = useState("");
+  const [partnerPassword, setPartnerPassword] = useState("");
   const [officialCirculars, setOfficialCirculars] = useState([]);
 
   const [error, setError] = useState("");
@@ -1117,7 +1120,61 @@ export default function PortalHomePage() {
               </div>
             )}
 
-            {/* 5. ADMIN PORTAL TAB */}
+            {/* 5. PARTNER COLLEGE / EXTERNAL TUITION PORTAL TAB */}
+            {!resetMode && activeTab === "partner" && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  doLogin(partnerUser, partnerPassword, "partner");
+                }}
+                className="space-y-5"
+              >
+                <div>
+                  <h2 className="text-2xl font-bold text-slate-900">Partner College / External Tuition Portal</h2>
+                  <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                    Separate authorized college &amp; tuition center login to unlock and download AK Tuition question papers using the Admin-issued Secure PIN (watermarked with Sent &amp; Download timestamp).
+                  </p>
+                </div>
+
+                <div className="grid sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      College Username / Code / Phone
+                    </label>
+                    <input
+                      required
+                      value={partnerUser}
+                      onChange={(e) => setPartnerUser(e.target.value)}
+                      placeholder="e.g. college1 or PRT-001"
+                      className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366] focus:ring-2 focus:ring-[#0b1366]/10"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                      Password
+                    </label>
+                    <input
+                      type="password"
+                      required
+                      value={partnerPassword}
+                      onChange={(e) => setPartnerPassword(e.target.value)}
+                      placeholder="Enter partner password"
+                      className="w-full rounded-lg border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-[#0b1366] focus:ring-2 focus:ring-[#0b1366]/10"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full py-3 rounded-lg bg-[#0b1366] hover:bg-[#14208c] text-white font-semibold text-sm transition disabled:opacity-60"
+                >
+                  {submitting ? "Signing in..." : "Sign in to Partner College Portal"}
+                </button>
+              </form>
+            )}
+
+            {/* 6. ADMIN PORTAL TAB */}
             {!resetMode && activeTab === "admin" && (
               <form
                 onSubmit={(e) => {

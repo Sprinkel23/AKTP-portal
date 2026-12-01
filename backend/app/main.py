@@ -1,13 +1,15 @@
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from pathlib import Path
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.config import ASSETS_DIR, CORS_ORIGINS, UPLOADS_DIR
 from app.database import Base, SessionLocal, engine
 from app.models import Role, User
-from app.routers import admin, auth, parent, public, staff, student, teacher
+from app.routers import admin, auth, parent, partner, public, staff, student, teacher
 from app.security import hash_password
 from app.seed import seed_database
 
@@ -57,6 +59,11 @@ async def lifespan(app: FastAPI):
             staff_role = Role(name="staff", description="AK Tuition office & academic staff account")
             db.add(staff_role)
             db.flush()
+        partner_role = db.query(Role).filter(Role.name == "partner").first()
+        if not partner_role:
+            partner_role = Role(name="partner", description="External partner college or tuition centre account")
+            db.add(partner_role)
+            db.flush()
         if not db.query(User).filter(User.username == "staff1").first():
             db.add(
                 User(
@@ -90,7 +97,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR)), name="assets")
+WEB_DIST_DIR = Path(__file__).resolve().parent.parent / "web_dist"
+
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 
 app.include_router(public.router)
@@ -98,10 +106,38 @@ app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(teacher.router)
 app.include_router(staff.router)
+app.include_router(partner.router)
 app.include_router(student.router)
 app.include_router(parent.router)
 
 
 @app.get("/api/health")
 def health_check():
+    return {"status": "ok", "service": "AKTP PORTAL API"}
+
+
+@app.get("/assets/{file_path:path}")
+def serve_combined_asset(file_path: str):
+    if WEB_DIST_DIR.exists():
+        web_candidate = (WEB_DIST_DIR / "assets" / file_path).resolve()
+        if str(web_candidate).startswith(str((WEB_DIST_DIR / "assets").resolve())) and web_candidate.is_file():
+            return FileResponse(web_candidate)
+    backend_candidate = (ASSETS_DIR / file_path).resolve()
+    if str(backend_candidate).startswith(str(ASSETS_DIR.resolve())) and backend_candidate.is_file():
+        return FileResponse(backend_candidate)
+    raise HTTPException(status_code=404, detail="Asset not found")
+
+
+@app.get("/{full_path:path}")
+def serve_spa_frontend(full_path: str):
+    if full_path.startswith("api/") or full_path == "api" or full_path.startswith("uploads/"):
+        raise HTTPException(status_code=404, detail="Not found")
+    if WEB_DIST_DIR.exists():
+        if full_path:
+            file_candidate = (WEB_DIST_DIR / full_path).resolve()
+            if str(file_candidate).startswith(str(WEB_DIST_DIR.resolve())) and file_candidate.is_file():
+                return FileResponse(file_candidate)
+        index_file = WEB_DIST_DIR / "index.html"
+        if index_file.is_file():
+            return FileResponse(index_file)
     return {"status": "ok", "service": "AKTP PORTAL API"}

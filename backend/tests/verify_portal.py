@@ -1138,6 +1138,45 @@ def run_verification():
         assert t_eval.status_code == 200 and t_eval.json()["total_score"] == 5.0, t_eval.text
         st_res = client.get(f"/api/student/tests/attempts/{att_id}/result", headers=auth_header(student_auth["access_token"]))
         assert st_res.status_code == 200 and st_res.json()["total_score"] == 5.0
+
+        # Partner College / External Tuition flow: Admin creates partner -> dispatches QP with Secure PIN -> Partner logs in -> previews & downloads watermarked PDF -> Admin verifies Sent & Download times
+        for old_prt in client.get("/api/admin/partners", headers=auth_header(admin_auth["access_token"])).json():
+            if old_prt["username"] == "siddaganga_test":
+                client.delete(f"/api/admin/partners/{old_prt['id']}?hard_delete=true", headers=auth_header(admin_auth["access_token"]))
+        prt_res = client.post(
+            "/api/admin/partners",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"college_name": "Siddaganga PU College", "username": "siddaganga_test", "phone": "+919900112233"},
+        )
+        assert prt_res.status_code == 200, prt_res.text
+        prt_id = prt_res.json()["id"]
+        prt_pwd = prt_res.json()["partner_password"]
+        prt_disp = client.post(
+            f"/api/admin/question-papers/{qz_id}/dispatch-partner",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"partner_user_id": prt_id, "send_notifications": True},
+        )
+        assert prt_disp.status_code == 200, prt_disp.text
+        disp_id = prt_disp.json()["dispatch"]["id"]
+        prt_pin = prt_disp.json()["dispatch"]["secure_pin"]
+        assert prt_disp.json()["dispatch"]["sent_at_label"]
+
+        prt_auth = login(client, "siddaganga_test", prt_pwd, "partner")
+        prt_list = client.get("/api/partner/question-papers", headers=auth_header(prt_auth["access_token"])).json()
+        assert len(prt_list) == 1 and prt_list[0]["dispatch_id"] == disp_id and prt_list[0]["downloaded_at_label"] is None
+        bad_prt_pdf = client.get(f"/api/partner/question-papers/{disp_id}/pdf?pin=000000", headers=auth_header(prt_auth["access_token"]))
+        assert bad_prt_pdf.status_code == 403
+        ok_prt_prev = client.post(
+            f"/api/partner/question-papers/{disp_id}/preview",
+            headers=auth_header(prt_auth["access_token"]),
+            json={"pin": prt_pin},
+        )
+        assert ok_prt_prev.status_code == 200 and ok_prt_prev.json()["college_name"] == "Siddaganga PU College"
+        ok_prt_pdf = client.get(f"/api/partner/question-papers/{disp_id}/pdf?pin={prt_pin}", headers=auth_header(prt_auth["access_token"]))
+        assert ok_prt_pdf.status_code == 200 and ok_prt_pdf.content.startswith(b"%PDF")
+        prt_list_after = client.get("/api/partner/question-papers", headers=auth_header(prt_auth["access_token"])).json()
+        assert prt_list_after[0]["downloaded_at_label"] is not None and prt_list_after[0]["download_count"] == 1
+        assert client.delete(f"/api/admin/partners/{prt_id}?hard_delete=true", headers=auth_header(admin_auth["access_token"])).status_code == 200
         assert client.delete(f"/api/admin/records/question_paper/{qz_id}", headers=auth_header(admin_auth["access_token"])).status_code == 200
 
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")

@@ -945,6 +945,8 @@ def generate_question_paper_pdf(
     downloaded_at_str: Optional[str] = None,
     verify_base_url: str = "https://aktp-portal.netlify.app/verify",
     subject_code: Optional[str] = None,
+    partner_college_name: Optional[str] = None,
+    sent_at_str: Optional[str] = None,
 ) -> bytes:
     """Generate a VTU/Board-style structured Question Paper PDF with 100% selectable vector text and light translucent diagonal watermarks."""
     import xml.sax.saxutils as xmlutils
@@ -1231,13 +1233,19 @@ def generate_question_paper_pdf(
 
         ak_subj_band = f"- AK - {subj_tok} - AK - {subj_tok} - AK - {subj_tok} - AK -"
         ak_only_band = "- AK - AK - AK - AK - AK - AK - AK - AK - AK -"
-        sent_band = f"AKTUITION   SENT: {sub_wm_stamp}"
-        dl_band = f"CONFIDENTIAL  •  DL: {dl_stamp}" if confidential_mode else f"AK   DL: {dl_stamp}"
+        if partner_college_name:
+            partner_tag = partner_college_name.strip().upper()[:24]
+            sent_label = (sent_at_str or sub_wm_stamp).strip().upper()
+            sent_band = f"AK TUITION  ->  {partner_tag}   |   SENT: {sent_label}"
+            dl_band = f"REGISTERED DOWNLOAD: {dl_stamp}"
+        else:
+            sent_band = f"AKTUITION   SENT: {sub_wm_stamp}"
+            dl_band = f"CONFIDENTIAL  •  DL: {dl_stamp}" if confidential_mode else f"AK   DL: {dl_stamp}"
 
         canvas_obj.setFont("Helvetica-Bold", 19)
         canvas_obj.drawCentredString(0, 96 * mm, ak_subj_band)
 
-        canvas_obj.setFont("Helvetica-Bold", 15.5)
+        canvas_obj.setFont("Helvetica-Bold", 13.5 if partner_college_name else 15.5)
         canvas_obj.drawCentredString(0, 56 * mm, sent_band)
 
         canvas_obj.setFont("Helvetica-Bold", 19)
@@ -1246,7 +1254,7 @@ def generate_question_paper_pdf(
         canvas_obj.setFont("Helvetica-Bold", 19)
         canvas_obj.drawCentredString(0, -20 * mm, ak_subj_band)
 
-        canvas_obj.setFont("Helvetica-Bold", 15)
+        canvas_obj.setFont("Helvetica-Bold", 14 if partner_college_name else 15)
         canvas_obj.drawCentredString(0, -58 * mm, dl_band)
 
         canvas_obj.setFont("Helvetica-Bold", 19)
@@ -1272,8 +1280,13 @@ def generate_question_paper_pdf(
         canvas_obj.drawCentredString(A4[0] / 2.0, 16.5 * mm, f"— Page {_doc.page} —")
         canvas_obj.setFillColor(MUTED)
         canvas_obj.setFont("Helvetica", 7)
-        canvas_obj.drawString(16 * mm, 11.5 * mm, f"AK Tuition Verified Question Paper  |  Ref: {qp_code}-{qp_sig}  |  Subject: {subj_tok}")
-        canvas_obj.drawString(16 * mm, 7.5 * mm, f"Scan QR on this page to verify authenticity ({qr_url})")
+        if partner_college_name:
+            sent_label = (sent_at_str or sub_stamp).strip()
+            canvas_obj.drawString(16 * mm, 11.5 * mm, f"AK Tuition -> {partner_college_name[:34]}  |  Ref: {qp_code}-{qp_sig}")
+            canvas_obj.drawString(16 * mm, 7.5 * mm, f"Sent: {sent_label}  |  Downloaded: {dl_stamp}")
+        else:
+            canvas_obj.drawString(16 * mm, 11.5 * mm, f"AK Tuition Verified Question Paper  |  Ref: {qp_code}-{qp_sig}  |  Subject: {subj_tok}")
+            canvas_obj.drawString(16 * mm, 7.5 * mm, f"Scan QR on this page to verify authenticity ({qr_url})")
         canvas_obj.restoreState()
 
     doc.build(story, onFirstPage=_draw_qp_watermark, onLaterPages=_draw_qp_watermark)
