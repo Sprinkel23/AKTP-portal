@@ -1280,6 +1280,180 @@ def generate_question_paper_pdf(
     return buf.getvalue()
 
 
+def generate_answer_scheme_pdf(
+    *,
+    tuition_name: str,
+    logo_path: Optional[str],
+    title: str,
+    class_name: str,
+    subject_name: str,
+    duration_minutes: int,
+    total_marks: float,
+    evaluation_scheme: str,
+    director_name: str,
+    paper_id: Optional[int] = None,
+    exam_name: Optional[str] = None,
+    subject_code: Optional[str] = None,
+    generated_at_str: Optional[str] = None,
+    questions: List[dict],
+    verify_base_url: str = "https://aktp-portal.netlify.app/verify",
+) -> bytes:
+    """Generate a separate printable Scheme of Valuation & Model Answer Key PDF for teachers & examiners."""
+    import xml.sax.saxutils as xmlutils
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=16 * mm,
+        rightMargin=16 * mm,
+        topMargin=14 * mm,
+        bottomMargin=24 * mm,
+    )
+    styles = getSampleStyleSheet()
+    avail_w = A4[0] - 32 * mm
+    qp_code = f"AKQP-{paper_id or 0}"
+    code_badge = (subject_code or qp_code).strip().upper()
+
+    hdr_style = ParagraphStyle(
+        "SchHdr", parent=styles["Normal"], fontName="Times-Bold", fontSize=13, leading=16, textColor=NAVY, alignment=TA_CENTER
+    )
+    sub_style = ParagraphStyle(
+        "SchSub", parent=styles["Normal"], fontName="Times-Bold", fontSize=10.5, leading=13.5, textColor=MAROON, alignment=TA_CENTER
+    )
+    cell_q = ParagraphStyle("SchQ", parent=styles["Normal"], fontName="Times-Italic", fontSize=9.2, leading=12.5, textColor=SLATE)
+    cell_ans = ParagraphStyle("SchAns", parent=styles["Normal"], fontName="Times-Roman", fontSize=9.5, leading=13, textColor=colors.black)
+    sec_style = ParagraphStyle("SchSec", parent=styles["Normal"], fontName="Times-Bold", fontSize=9.2, textColor=NAVY, alignment=TA_CENTER)
+
+    story = []
+    resolved_logo = resolve_logo_path(logo_path)
+    if resolved_logo:
+        logo_img = RLImage(str(resolved_logo), width=14 * mm, height=14 * mm)
+        top_tbl = Table(
+            [[logo_img, [Paragraph(f"{xmlutils.escape(tuition_name.upper())} — SCHEME OF VALUATION &amp; ANSWER KEY", hdr_style), Paragraph(xmlutils.escape(f"{class_name} | {subject_name} ({code_badge}) — {exam_name or title}"), sub_style)]]],
+            colWidths=[18 * mm, avail_w - 18 * mm],
+        )
+        top_tbl.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("LINEBELOW", (0, 0), (-1, -1), 1.4, NAVY)]))
+        story.append(top_tbl)
+    else:
+        story.append(Paragraph(f"{xmlutils.escape(tuition_name.upper())} — SCHEME OF VALUATION &amp; ANSWER KEY", hdr_style))
+        story.append(Paragraph(xmlutils.escape(f"{class_name} | {subject_name} ({code_badge}) — {exam_name or title}"), sub_style))
+
+    story.append(Spacer(1, 3 * mm))
+    stamp = generated_at_str or datetime.now().strftime("%d %b %Y %I:%M %p")
+    meta = Table(
+        [[f"Paper Ref: {qp_code}", f"Time: {duration_minutes} Mins", f"Max Marks: {total_marks:.0f}", f"Scheme Date: {stamp}"]],
+        colWidths=[34 * mm, 34 * mm, 34 * mm, avail_w - 102 * mm],
+    )
+    meta.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), GOLD_LIGHT),
+        ("BOX", (0, 0), (-1, -1), 0.7, MAROON),
+        ("INNERGRID", (0, 0), (-1, -1), 0.4, GOLD),
+        ("FONTNAME", (0, 0), (-1, -1), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 8.2),
+        ("TEXTCOLOR", (0, 0), (-1, -1), NAVY),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(meta)
+    story.append(Spacer(1, 2.5 * mm))
+
+    scheme_note = (evaluation_scheme or "").strip() or "Stepwise evaluation scheme: full marks awarded for accurate formulas, neat labelled diagrams, and final units/answers."
+    note_tbl = Table(
+        [[Paragraph(f"<b>General Valuation Guideline:</b> {xmlutils.escape(scheme_note)}", cell_ans)]],
+        colWidths=[avail_w],
+    )
+    note_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), LIGHT_BLUE),
+        ("BOX", (0, 0), (-1, -1), 0.6, ROYAL),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+    ]))
+    story.append(note_tbl)
+    story.append(Spacer(1, 3 * mm))
+
+    rows = [[
+        Paragraph("<b>Q.No</b>", sec_style),
+        Paragraph("<b>Type</b>", sec_style),
+        Paragraph("<b>Model Answer &amp; Stepwise Marks Split</b>", sec_style),
+        Paragraph("<b>Marks</b>", sec_style),
+    ]]
+    for idx, q in enumerate(questions, start=1):
+        qt = q.get("question_type", "")
+        ans_text = (q.get("correct_answer") or "").strip()
+        exp_text = (q.get("explanation") or "").strip()
+        if q.get("match_pairs") and not ans_text:
+            ans_text = "; ".join(f"{p.get('left', '')} -> {p.get('right', '')}" for p in q["match_pairs"])
+        if not ans_text and q.get("options"):
+            correct_opts = [f"({o.get('option_label')}) {o.get('option_text')}" for o in q["options"] if o.get("is_correct")]
+            ans_text = ", ".join(correct_opts) or "Option A"
+        if not exp_text:
+            m_val = float(q.get("marks", 1) or 1)
+            exp_text = (
+                "1 mark for correct objective key."
+                if m_val <= 1
+                else f"Stepwise split: Key concept/formula ({round(m_val * 0.4, 1):g}M) + Explanation/Derivation & final answer ({round(m_val * 0.6, 1):g}M)."
+            )
+
+        parts = [
+            Paragraph(f"<b>Q:</b> {xmlutils.escape(str(q.get('question_text', ''))[:160])}", cell_q),
+            Paragraph(f"<b>Model Answer / Key:</b> {xmlutils.escape(ans_text or 'As per standard textbook steps')}", cell_ans),
+            Paragraph(f"<b>Valuation Split:</b> {xmlutils.escape(exp_text)}", cell_ans),
+        ]
+        rows.append([
+            Paragraph(f"<b>Q.{idx}</b>", sec_style),
+            Paragraph(xmlutils.escape(qt.replace("_", " ")[:10]), ParagraphStyle("SchQT", parent=styles["Normal"], fontSize=7.5, alignment=TA_CENTER, textColor=SLATE)),
+            parts,
+            Paragraph(f"<b>{float(q.get('marks', 1)):g}</b>", sec_style),
+        ])
+
+    tbl = Table(rows, colWidths=[13 * mm, 22 * mm, avail_w - 49 * mm, 14 * mm], repeatRows=1)
+    tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), LIGHT_BLUE),
+        ("BOX", (0, 0), (-1, -1), 0.9, colors.black),
+        ("INNERGRID", (0, 0), (-1, -1), 0.5, SLATE),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+    ]))
+    story.append(tbl)
+
+    qp_sig = _doc_signature_hash(f"SCHEME|{qp_code}|{title}|{total_marks}")
+    qr_url = f"{verify_base_url}?qp={paper_id or 0}&code={qp_sig}"
+
+    def _draw_scheme_wm(canvas_obj, _doc):
+        canvas_obj.saveState()
+        canvas_obj.translate(A4[0] / 2.0, A4[1] / 2.0)
+        canvas_obj.rotate(36)
+        canvas_obj.setFillColor(colors.Color(0.28, 0.33, 0.42))
+        try:
+            canvas_obj.setFillAlpha(0.11)
+        except Exception:
+            pass
+        canvas_obj.setFont("Helvetica-Bold", 18)
+        canvas_obj.drawCentredString(0, 50 * mm, "AK TUITION  •  SCHEME OF VALUATION")
+        canvas_obj.drawCentredString(0, -10 * mm, "CONFIDENTIAL ANSWER KEY  •  FACULTY USE ONLY")
+        canvas_obj.restoreState()
+
+        canvas_obj.saveState()
+        qr_widget = QrCodeWidget(qr_url)
+        qb = qr_widget.getBounds()
+        qs = 13 * mm
+        d = Drawing(qs, qs, transform=[qs / (qb[2] - qb[0]), 0, 0, qs / (qb[3] - qb[1]), 0, 0])
+        d.add(qr_widget)
+        renderPDF.draw(d, canvas_obj, A4[0] - 29 * mm, 6.5 * mm)
+        canvas_obj.setFillColor(MUTED)
+        canvas_obj.setFont("Helvetica", 7.2)
+        canvas_obj.drawString(16 * mm, 12 * mm, f"AK Tuition Scheme of Valuation | Ref: {qp_code} | Authorized by {director_name} | Page {_doc.page}")
+        canvas_obj.restoreState()
+
+    doc.build(story, onFirstPage=_draw_scheme_wm, onLaterPages=_draw_scheme_wm)
+    return buf.getvalue()
+
+
 def generate_student_certificate_pdf(
     *,
     tuition_name: str,

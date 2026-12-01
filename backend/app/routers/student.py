@@ -87,6 +87,13 @@ def student_dashboard(current_user: User = Depends(require_roles(["student"])), 
         .all()
     )
 
+    pending_marks = db.query(Mark).filter(Mark.student_id == st.id, Mark.status == "PENDING").all()
+    pending_exam_names = []
+    for pm in pending_marks:
+        ename = pm.examination.name if pm.examination else f"Exam #{pm.examination_id}"
+        if ename not in pending_exam_names:
+            pending_exam_names.append(ename)
+
     return {
         "profile": {
             "id": st.id,
@@ -125,7 +132,7 @@ def student_dashboard(current_user: User = Depends(require_roles(["student"])), 
             }
             for ex in upcoming_exams
         ],
-        "recent_published_results": [
+            "recent_published_results": [
             {
                 "id": m.id,
                 "examination_id": m.examination_id,
@@ -137,6 +144,7 @@ def student_dashboard(current_user: User = Depends(require_roles(["student"])), 
             }
             for m in published_marks
         ],
+        "pending_exam_names": pending_exam_names,
         "announcements": [
             {
                 "id": a.id,
@@ -333,7 +341,7 @@ def download_student_marks_card_pdf(exam_id: int, current_user: User = Depends(r
         class_total_students=class_tot,
         examination_id=ex.id,
     )
-    return Response(content=pdf_bytes, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="AK_MarksCard_{st.student_code}_Exam{ex.id}.pdf"'})
+    return Response(content=pdf_bytes, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="AK_MarksCard_{st.student_code}_Exam{ex.id}.pdf"'})
 
 
 @router.get("/fees")
@@ -646,5 +654,5 @@ def download_student_certificate_pdf(cert_id: int, current_user: User = Depends(
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="AK_Certificate_{cert.certificate_code}.pdf"'},
+        headers={"Content-Disposition": f'inline; filename="AK_Certificate_{cert.certificate_code}.pdf"'},
     )

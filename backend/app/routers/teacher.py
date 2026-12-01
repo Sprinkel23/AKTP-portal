@@ -76,7 +76,7 @@ from app.services.notifications import (
     gateway_status_summary,
     send_notification,
 )
-from app.services.pdf_generator import generate_branded_table_pdf, generate_fee_receipt_pdf, generate_overall_result_sheet_pdf, generate_question_paper_pdf, generate_salary_slip_pdf, result_division
+from app.services.pdf_generator import generate_answer_scheme_pdf, generate_branded_table_pdf, generate_fee_receipt_pdf, generate_overall_result_sheet_pdf, generate_question_paper_pdf, generate_salary_slip_pdf, result_division
 
 router = APIRouter(
     prefix="/api/teacher",
@@ -1562,7 +1562,7 @@ def ai_generate_question_paper_draft(
                 f"- Duration: {payload.duration_minutes} minutes, Exact Total Marks: {effective_total:g}.\n"
                 f"{blueprint_desc}"
                 f"- Return STRICT JSON ONLY (no markdown fences) with keys:\n"
-                f'  {{"title": "...", "instructions": "...", "evaluation_scheme": "...", "questions": [{{"question_type": "MCQ|FILL_IN_BLANK|MATCH_FOLLOWING|ONE_MARK|TWO_MARK|THREE_MARK|FOUR_MARK|FIVE_MARK|SIX_PLUS_MARK", "question_text": "...", "marks": 1, "correct_answer": "...", "match_pairs": [{{"left": "...", "right": "..."}}], "options": [{{"option_label": "A", "option_text": "...", "is_correct": true}}]}}]}}\n'
+                f'  {{"title": "...", "instructions": "...", "evaluation_scheme": "...", "questions": [{{"question_type": "MCQ|FILL_IN_BLANK|MATCH_FOLLOWING|ONE_MARK|TWO_MARK|THREE_MARK|FOUR_MARK|FIVE_MARK|SIX_PLUS_MARK", "question_text": "...", "marks": 1, "correct_answer": "Full concise model answer", "explanation": "Stepwise marks split / valuation rubric", "match_pairs": [{{"left": "...", "right": "..."}}], "options": [{{"option_label": "A", "option_text": "...", "is_correct": true}}]}}]}}\n'
                 f"- The sum of marks across all questions MUST equal {effective_total:g}."
             )
             r = httpx.post(
@@ -1591,6 +1591,7 @@ def ai_generate_question_paper_draft(
                             "question_text": str(q.get("question_text", "")).strip(),
                             "marks": max(1.0, float(q.get("marks", 1) or 1)),
                             "correct_answer": q.get("correct_answer") or "",
+                            "explanation": q.get("explanation") or "",
                             "match_pairs": q.get("match_pairs") if qt == "MATCH_FOLLOWING" else [],
                             "options": q.get("options") if qt == "MCQ" else [],
                         })
@@ -2099,6 +2100,137 @@ def download_question_paper_pdf(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="AK_QuestionPaper_{qp.id}.pdf"'},
+    )
+
+
+@router.post("/question-papers/{paper_id}/generate-scheme")
+def teacher_generate_answer_scheme_for_paper(
+    paper_id: int,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id, QuestionPaper.teacher_id == t.id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    settings = get_or_create_settings(db)
+    api_key = getattr(settings, "gemini_api_key", None) or GEMINI_API_KEY
+    mode = "STRUCTURED_FALLBACK"
+    q_list = list(qp.questions)
+
+    if api_key and q_list:
+        try:
+            q_payload = [
+                {
+                    "order_index": q.order_index or idx,
+                    "question_type": q.question_type,
+                    "marks": float(q.marks),
+                    "question_text": q.question_text,
+                    "options": [f"({o.option_label}) {o.option_text}" for o in q.options],
+                }
+                for idx, q in enumerate(q_list, start=1)
+            ]
+            prompt = (
+                f"Generate a complete Board-Style Scheme of Valuation & Model Answer Key JSON for these questions "
+                f"({qp.school_class.name if qp.school_class else ''}, Subject: {qp.subject.name if qp.subject else ''}):\n"
+                f"{json.dumps(q_payload)}\n\n"
+                f'Return STRICT JSON ONLY: {{"evaluation_scheme": "...", "answers": [{{"order_index": 1, "correct_answer": "Model answer", "explanation": "Stepwise mark split e.g. Formula 1M + Steps 2M"}}]}}'
+            )
+            r = httpx.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
+                json={
+                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                    "generationConfig": {"temperature": 0.25, "responseMimeType": "application/json", "maxOutputTokens": 2800},
+                },
+                timeout=22.0,
+            )
+            if r.status_code == 200:
+                cands = r.json().get("candidates") or []
+                parts = cands[0].get("content", {}).get("parts", []) if cands else []
+                raw = re.sub(r"^```json\s*|\s*```$", "", "".join(p.get("text", "") for p in parts).strip(), flags=re.I).strip()
+                parsed = json.loads(raw)
+                ans_map = {int(a.get("order_index", 0)): a for a in (parsed.get("answers") or []) if a.get("order_index")}
+                if parsed.get("evaluation_scheme"):
+                    qp.evaluation_scheme = str(parsed["evaluation_scheme"]).strip()
+                for idx, q in enumerate(q_list, start=1):
+                    item = ans_map.get(q.order_index or idx) or ans_map.get(idx)
+                    if item:
+                        if item.get("correct_answer"):
+                            q.correct_answer = str(item["correct_answer"]).strip()
+                        if item.get("explanation"):
+                            q.explanation = str(item["explanation"]).strip()
+                mode = "GEMINI_LIVE"
+        except Exception:
+            pass
+
+    for q in q_list:
+        m_val = float(q.marks or 1)
+        if not (q.correct_answer or "").strip():
+            if q.options:
+                corr = [f"({o.option_label}) {o.option_text}" for o in q.options if o.is_correct]
+                q.correct_answer = ", ".join(corr) or f"({q.options[0].option_label}) {q.options[0].option_text}"
+            elif q.match_pairs:
+                q.correct_answer = "; ".join(f"{p.get('left', '')} -> {p.get('right', '')}" for p in q.match_pairs)
+            else:
+                q.correct_answer = f"Model solution covering key principles of: {q.question_text[:80]}"
+        if not (q.explanation or "").strip():
+            q.explanation = (
+                "1 mark for exact answer key."
+                if m_val <= 1
+                else f"Stepwise marks split: Key statement/formula ({round(m_val * 0.4, 1):g}M) + Method/Steps/Conclusion ({round(m_val * 0.6, 1):g}M)."
+            )
+    if not (qp.evaluation_scheme or "").strip():
+        qp.evaluation_scheme = "Stepwise marking strictly followed as per AK Tuition Scheme of Valuation."
+    db.commit()
+    return {
+        "id": qp.id,
+        "mode": mode,
+        "message": f"Separate Scheme of Valuation & Answer Key generated for AKQP-{qp.id} ({mode})!",
+    }
+
+
+@router.get("/question-papers/{paper_id}/scheme-pdf")
+def teacher_download_answer_scheme_pdf(
+    paper_id: int,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id, QuestionPaper.teacher_id == t.id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    settings = get_or_create_settings(db)
+    pdf_bytes = generate_answer_scheme_pdf(
+        tuition_name=settings.tuition_name,
+        logo_path=settings.logo_path,
+        title=qp.title,
+        class_name=f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
+        subject_name=qp.subject.name if qp.subject else "",
+        duration_minutes=qp.duration_minutes,
+        total_marks=float(qp.total_marks),
+        evaluation_scheme=qp.evaluation_scheme or "",
+        director_name=settings.director_name,
+        paper_id=qp.id,
+        exam_name=qp.examination.name if qp.examination else qp.title,
+        subject_code=qp.subject.code if qp.subject else None,
+        generated_at_str=_fmt_ist(datetime.utcnow()),
+        questions=[
+            {
+                "question_type": q.question_type,
+                "question_text": q.question_text,
+                "marks": float(q.marks),
+                "correct_answer": q.correct_answer,
+                "explanation": q.explanation,
+                "match_pairs": q.match_pairs,
+                "options": [{"option_label": o.option_label, "option_text": o.option_text, "is_correct": o.is_correct} for o in q.options],
+            }
+            for q in qp.questions
+        ],
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="AK_Answer_Scheme_AKQP_{qp.id}.pdf"'},
     )
 
 

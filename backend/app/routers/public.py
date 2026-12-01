@@ -179,7 +179,9 @@ def _get_result_expiry_info(db: Session, ex: Examination) -> tuple[bool, datetim
 
 @router.get("/verify-markscard")
 def verify_markscard(code: str, exam: Optional[int] = None, db: Session = Depends(get_db)):
-    st = db.query(Student).filter(func.lower(Student.student_code) == code.strip().lower()).first()
+    st = _find_student_by_register_no(db, code)
+    if not st:
+        st = db.query(Student).filter(func.lower(Student.student_code) == code.strip().lower()).first()
     if not st:
         raise HTTPException(status_code=404, detail="Student record not found for verification.")
     q = db.query(Mark).filter(Mark.student_id == st.id, Mark.status == "PUBLISHED")

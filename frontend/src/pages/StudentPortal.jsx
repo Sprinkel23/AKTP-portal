@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
 import MarksCardModal from "../components/MarksCardModal";
-import api, { downloadAuthorizedFile, openAssetViewer, resolveAssetUrl } from "../api/client";
+import api, { downloadAuthorizedFile, openAssetViewer, openAuthorizedPdf, resolveAssetUrl } from "../api/client";
 
 export default function StudentPortal() {
   const [tab, setTab] = useState("dashboard");
@@ -40,26 +40,40 @@ export default function StudentPortal() {
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [testResult, setTestResult] = useState(null);
   const [toast, setToast] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   const loadAll = async () => {
+    setLoading(true);
+    setLoadError("");
+    const safe = (promise, fallback) =>
+      promise.catch((err) => {
+        console.error("StudentPortal load error:", err);
+        return { data: fallback, __failed: err?.response?.data?.detail || err?.message || "Network error" };
+      });
     try {
       const [d, a, e, r, t, rv, cr] = await Promise.all([
-        api.get("/api/student/dashboard"),
-        api.get("/api/student/attendance"),
-        api.get("/api/student/examinations"),
-        api.get("/api/student/results"),
-        api.get("/api/student/tests"),
-        api.get("/api/student/revaluations").catch(() => ({ data: [] })),
-        api.get("/api/student/certificates").catch(() => ({ data: [] })),
+        safe(api.get("/api/student/dashboard"), null),
+        safe(api.get("/api/student/attendance"), null),
+        safe(api.get("/api/student/examinations"), []),
+        safe(api.get("/api/student/results"), []),
+        safe(api.get("/api/student/tests"), []),
+        safe(api.get("/api/student/revaluations"), []),
+        safe(api.get("/api/student/certificates"), []),
       ]);
-      setDash(d.data);
-      setAttendance(a.data);
-      setExams(e.data);
-      const resList = r.data || [];
+      if (d.data) setDash(d.data);
+      if (a.data) setAttendance(a.data);
+      setExams(Array.isArray(e.data) ? e.data : []);
+      const resList = Array.isArray(r.data) ? r.data : [];
       setResults(resList);
-      setTests(t.data);
-      setRevals(rv.data || []);
-      setCertificates(cr.data || []);
+      setTests(Array.isArray(t.data) ? t.data : []);
+      setRevals(Array.isArray(rv.data) ? rv.data : []);
+      setCertificates(Array.isArray(cr.data) ? cr.data : []);
+      if (r.__failed) {
+        setLoadError(`Could not load examination results (${r.__failed}). Please click Refresh Results.`);
+      } else if (d.__failed) {
+        setLoadError(`Could not load student profile (${d.__failed}).`);
+      }
       if (resList.length && !revalForm.examination_id) {
         setRevalForm((prev) => ({
           ...prev,
@@ -67,7 +81,9 @@ export default function StudentPortal() {
           subject_id: resList[0].subjects?.[0]?.subject_id ? String(resList[0].subjects[0].subject_id) : "",
         }));
       }
-    } catch {}
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -134,6 +150,12 @@ export default function StudentPortal() {
       onSelectTab={setTab}
     >
       {toast && <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800 font-medium">{toast}</div>}
+      {loadError && (
+        <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800 font-bold flex items-center justify-between gap-3">
+          <span>{loadError}</span>
+          <button type="button" onClick={loadAll} className="px-3 py-1 rounded bg-red-700 text-white">Refresh Results</button>
+        </div>
+      )}
 
       {/* DASHBOARD */}
       {tab === "dashboard" && dash && (
@@ -401,7 +423,22 @@ export default function StudentPortal() {
       {/* PUBLISHED RESULTS & OFFICIAL MARKS CARD */}
       {tab === "results" && (
         <div className="space-y-4">
-          {results.length === 0 ? (
+          <div className="bg-white rounded-2xl p-4 border flex flex-wrap items-center justify-between gap-2">
+            <div className="text-sm font-bold text-navy-900">Published Examination Results ({results.length})</div>
+            <button type="button" onClick={loadAll} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 text-royal-700 text-xs font-bold">
+              <RefreshCw className="w-3.5 h-3.5" /> {loading ? "Loading..." : "Refresh Results"}
+            </button>
+          </div>
+          {(dash?.pending_exam_names || []).length > 0 && (
+            <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 text-xs text-amber-950 font-semibold">
+              Awaiting Administrator Publishing: Marks entered for <strong>{dash.pending_exam_names.join(", ")}</strong>. Results will appear here immediately once published by Admin.
+            </div>
+          )}
+          {loading ? (
+            <div className="bg-white rounded-2xl p-8 text-center text-slate-500 border">
+              Loading your published examination results...
+            </div>
+          ) : results.length === 0 ? (
             <div className="bg-white rounded-2xl p-8 text-center text-slate-500 border">
               No published examination results available yet. Results appear here once approved by the Administrator.
             </div>
@@ -424,10 +461,10 @@ export default function StudentPortal() {
                     View Official Marks Card
                   </button>
                   <button
-                    onClick={() => downloadAuthorizedFile(`/api/student/results/${res.examination_id}/marks-card-pdf`, `AK_MarksCard_${res.student_code}_Exam${res.examination_id}.pdf`)}
+                    onClick={() => openAuthorizedPdf(`/api/student/results/${res.examination_id}/marks-card-pdf`, `AK_MarksCard_${res.student_code}_Exam${res.examination_id}.pdf`)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-royal-600 text-white text-xs font-bold"
                   >
-                    <Download className="w-4 h-4" /> Download PDF
+                    <Download className="w-4 h-4" /> Open / Download PDF
                   </button>
                   <button
                     onClick={() => {
@@ -508,10 +545,10 @@ export default function StudentPortal() {
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => downloadAuthorizedFile(`/api/student/certificates/${c.id}/pdf`, `AK_Certificate_${c.certificate_code}.pdf`)}
+                    onClick={() => openAuthorizedPdf(`/api/student/certificates/${c.id}/pdf`, `AK_Certificate_${c.certificate_code}.pdf`)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-navy-900 text-white text-xs font-bold"
                   >
-                    <Download className="w-4 h-4 text-gold-400" /> Download Certificate PDF
+                    <Download className="w-4 h-4 text-gold-400" /> Open / Download Certificate PDF
                   </button>
                   <a
                     href={`/verify?cert=${encodeURIComponent(c.certificate_code)}`}

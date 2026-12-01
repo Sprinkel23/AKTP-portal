@@ -28,13 +28,18 @@ from app.models import (
     Notification,
     Parent,
     Payment,
+    Question,
+    QuestionOption,
     QuestionPaper,
     ResultApproval,
+    RevaluationRequest,
     Role,
     SchoolClass,
     Student,
+    StudentAnswer,
     StudentCertificate,
     StudentEnrollment,
+    StudentTestAttempt,
     Subject,
     Teacher,
     TeacherAssignment,
@@ -96,6 +101,7 @@ from app.services.notifications import (
     send_notification,
 )
 from app.services.pdf_generator import (
+    generate_answer_scheme_pdf,
     generate_branded_table_pdf,
     generate_fee_receipt_pdf,
     generate_marks_card_pdf,
@@ -2926,6 +2932,17 @@ def admin_approve_dispatch_question_paper(
         message=f"Admin approved {qp.title} ({qp.subject.name if qp.subject else ''}) for Authorized Staff download with secure PIN.",
         entity_id=str(qp.id),
     )
+    cls_lbl = f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else ""
+    sb_lbl = qp.subject.name if qp.subject else ""
+    grp_text = (
+        f"AK TUITION - QUESTION PAPER AUTHORIZED\n"
+        f"Paper: {qp.title} (AKQP-{qp.id})\n"
+        f"Class/Subject: {cls_lbl} • {sb_lbl}\n"
+        f"Secure Staff Download PIN: {qp.staff_download_pin}\n"
+        f"Staff Portal: https://aktp-portal.netlify.app/staff"
+    )
+    from urllib.parse import quote
+    group_share_url = f"https://wa.me/?text={quote(grp_text)}"
     log_audit(db, current_user.id, "ADMIN_APPROVE_DISPATCH_QP", "question_paper", str(qp.id), {"remarks": payload.remarks}, request)
     db.commit()
     db.refresh(qp)
@@ -2935,8 +2952,80 @@ def admin_approve_dispatch_question_paper(
         "approved_at_label": _fmt_ist(qp.approved_at),
         "staff_download_pin": qp.staff_download_pin,
         "dispatches": dispatches,
-        "message": f"Question paper AKQP-{qp.id} approved! Secure Staff Download PIN generated: {qp.staff_download_pin}",
+        "group_message_text": grp_text,
+        "whatsapp_group_share_url": group_share_url,
+        "message": f"Question paper AKQP-{qp.id} approved! Secure Staff Download PIN: {qp.staff_download_pin}",
     }
+
+
+@router.post("/question-papers/{paper_id}/send-group")
+def admin_send_question_paper_to_group(
+    paper_id: int,
+    request: Request = None,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from urllib.parse import quote
+
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    if not qp.staff_download_pin:
+        qp.staff_download_pin = "".join(secrets.choice("0123456789") for _ in range(6))
+    qp.admin_approved = True
+    if not qp.approved_at:
+        qp.approved_at = datetime.utcnow()
+        qp.approved_by_user_id = current_user.id
+    cls_lbl = f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else ""
+    sb_lbl = qp.subject.name if qp.subject else ""
+    grp_text = (
+        f"AK TUITION - QUESTION PAPER AUTHORIZED\n"
+        f"Paper: {qp.title} (AKQP-{qp.id})\n"
+        f"Class/Subject: {cls_lbl} • {sb_lbl}\n"
+        f"Secure Staff Download PIN: {qp.staff_download_pin}\n"
+        f"Staff Portal: https://aktp-portal.netlify.app/staff"
+    )
+    gd = dispatch_group_workflow_event(
+        db,
+        event_type="QP_GROUP_DISPATCH",
+        title=f"Question Paper Sent to Group (AKQP-{qp.id})",
+        message=grp_text,
+        entity_id=str(qp.id),
+    )
+    log_audit(db, current_user.id, "ADMIN_SEND_QP_GROUP", "question_paper", str(qp.id), None, request)
+    db.commit()
+    return {
+        "id": qp.id,
+        "staff_download_pin": qp.staff_download_pin,
+        "group_message_text": grp_text,
+        "whatsapp_group_share_url": f"https://wa.me/?text={quote(grp_text)}",
+        "group_dispatch": gd,
+        "message": f"Question paper AKQP-{qp.id} (PIN {qp.staff_download_pin}) sent to Group & ready for WhatsApp Group tap-share!",
+    }
+
+
+@router.delete("/question-papers/{paper_id}")
+def admin_delete_question_paper(
+    paper_id: int,
+    request: Request = None,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    attempt_ids = [r[0] for r in db.query(StudentTestAttempt.id).filter(StudentTestAttempt.question_paper_id == qp.id).all()]
+    if attempt_ids:
+        db.query(StudentAnswer).filter(StudentAnswer.attempt_id.in_(attempt_ids)).delete(synchronize_session=False)
+    db.query(StudentTestAttempt).filter(StudentTestAttempt.question_paper_id == qp.id).delete()
+    q_ids = [r[0] for r in db.query(Question.id).filter(Question.question_paper_id == qp.id).all()]
+    if q_ids:
+        db.query(QuestionOption).filter(QuestionOption.question_id.in_(q_ids)).delete(synchronize_session=False)
+    db.query(Question).filter(Question.question_paper_id == qp.id).delete()
+    db.delete(qp)
+    log_audit(db, current_user.id, "ADMIN_DELETE_QP", "question_paper", str(paper_id), None, request)
+    db.commit()
+    return {"message": f"Question paper AKQP-{paper_id} permanently deleted."}
 
 
 @router.get("/question-papers/{paper_id}/pdf")
@@ -2989,6 +3078,50 @@ def admin_download_confidential_question_paper_pdf(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="AK_ADMIN_CONFIDENTIAL_QP_{qp.id}.pdf"'},
+    )
+
+
+@router.get("/question-papers/{paper_id}/scheme-pdf")
+def admin_download_answer_scheme_pdf(
+    paper_id: int,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    settings = get_or_create_settings(db)
+    pdf_bytes = generate_answer_scheme_pdf(
+        tuition_name=settings.tuition_name,
+        logo_path=settings.logo_path,
+        title=qp.title,
+        class_name=f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
+        subject_name=qp.subject.name if qp.subject else "",
+        duration_minutes=qp.duration_minutes,
+        total_marks=float(qp.total_marks),
+        evaluation_scheme=qp.evaluation_scheme or "",
+        director_name=settings.director_name,
+        paper_id=qp.id,
+        exam_name=qp.examination.name if qp.examination else qp.title,
+        subject_code=qp.subject.code if qp.subject else None,
+        generated_at_str=_fmt_ist(datetime.utcnow()),
+        questions=[
+            {
+                "question_type": q.question_type,
+                "question_text": q.question_text,
+                "marks": float(q.marks),
+                "correct_answer": q.correct_answer,
+                "explanation": q.explanation,
+                "match_pairs": q.match_pairs,
+                "options": [{"option_label": o.option_label, "option_text": o.option_text, "is_correct": o.is_correct} for o in q.options],
+            }
+            for q in qp.questions
+        ],
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="AK_Answer_Scheme_AKQP_{qp.id}.pdf"'},
     )
 
 
@@ -3165,3 +3298,193 @@ def admin_delete_certificate(cert_id: int, db: Session = Depends(get_db)):
     db.delete(cert)
     db.commit()
     return {"message": f"Certificate {cert.certificate_code} deleted."}
+
+
+# ---------------- UNIVERSAL RECORD DELETE BY DROPDOWN ----------------
+
+@router.get("/records")
+def admin_list_records_for_delete(record_type: str = Query(...), db: Session = Depends(get_db)):
+    rtype = record_type.strip().lower()
+    if rtype == "student":
+        rows = db.query(Student).order_by(Student.id.desc()).all()
+        return [{"id": r.id, "label": f"{r.student_code} — {r.student_name} ({r.school_class.name if r.school_class else ''})"} for r in rows]
+    if rtype == "teacher":
+        rows = db.query(Teacher).order_by(Teacher.id.desc()).all()
+        return [{"id": r.id, "label": f"{r.teacher_code} — {r.teacher_name} ({r.phone})"} for r in rows]
+    if rtype == "staff":
+        role = db.query(Role).filter(Role.name == "staff").first()
+        rows = db.query(User).filter(User.role_id == (role.id if role else -1)).order_by(User.id.desc()).all()
+        return [{"id": r.id, "label": f"{r.username} — {r.full_name} ({r.phone or '-'})"} for r in rows]
+    if rtype == "examination":
+        rows = db.query(Examination).order_by(Examination.id.desc()).all()
+        return [{"id": r.id, "label": f"Exam #{r.id} — {r.name} ({r.school_class.name if r.school_class else ''}, {r.start_date})"} for r in rows]
+    if rtype == "question_paper":
+        rows = db.query(QuestionPaper).order_by(QuestionPaper.id.desc()).all()
+        return [{"id": r.id, "label": f"AKQP-{r.id} — {r.title} ({r.subject.name if r.subject else ''})"} for r in rows]
+    if rtype == "certificate":
+        rows = db.query(StudentCertificate).order_by(StudentCertificate.id.desc()).all()
+        return [{"id": r.id, "label": f"{r.certificate_code} — {r.student_name} ({r.title}, {r.status})"} for r in rows]
+    if rtype == "announcement":
+        rows = db.query(Announcement).order_by(Announcement.id.desc()).all()
+        return [{"id": r.id, "label": f"{r.reference_number or f'CIR-{r.id}'} — {r.title} ({r.category})"} for r in rows]
+    if rtype == "revaluation":
+        rows = db.query(RevaluationRequest).order_by(RevaluationRequest.id.desc()).all()
+        return [{"id": r.id, "label": f"#{r.id} — {r.student.student_name if r.student else ''} ({r.request_type}, {r.status})"} for r in rows]
+    if rtype == "payment":
+        rows = db.query(Payment).order_by(Payment.id.desc()).all()
+        return [{"id": r.id, "label": f"Payment #{r.id} — {r.student.student_name if r.student else ''} Rs.{float(r.amount):g} ({r.payment_mode}, {r.payment_date})"} for r in rows]
+    if rtype == "salary":
+        rows = db.query(TeacherSalaryPayout).order_by(TeacherSalaryPayout.id.desc()).all()
+        return [{"id": r.id, "label": f"Salary #{r.id} — {r.teacher.teacher_name if r.teacher else ''} {r.month_label} Rs.{float(r.net_amount):g} ({r.status})"} for r in rows]
+    if rtype == "notification":
+        rows = db.query(Notification).order_by(Notification.id.desc()).limit(250).all()
+        return [{"id": r.id, "label": f"Notif #{r.id} — {r.channel} {r.recipient_phone} ({r.notification_type})"} for r in rows]
+    if rtype == "attendance":
+        rows = db.query(Attendance).order_by(Attendance.id.desc()).limit(250).all()
+        return [{"id": r.id, "label": f"Att #{r.id} — {r.attendance_date} {r.student.student_name if r.student else ''} ({r.status})"} for r in rows]
+    if rtype == "teacher_attendance":
+        rows = db.query(TeacherAttendance).order_by(TeacherAttendance.id.desc()).all()
+        return [{"id": r.id, "label": f"T-Att #{r.id} — {r.attendance_date} {r.teacher.teacher_name if r.teacher else ''} ({r.status})"} for r in rows]
+    if rtype == "subject":
+        rows = db.query(Subject).order_by(Subject.id.asc()).all()
+        return [{"id": r.id, "label": f"{r.code} — {r.name}"} for r in rows]
+    if rtype == "class":
+        rows = db.query(SchoolClass).order_by(SchoolClass.grade_level.asc()).all()
+        return [{"id": r.id, "label": f"{r.name} ({r.section})"} for r in rows]
+    raise HTTPException(status_code=400, detail=f"Unsupported record_type: {record_type}")
+
+
+@router.delete("/records/{record_type}/{record_id}")
+def admin_delete_record_by_type(
+    record_type: str,
+    record_id: int,
+    request: Request = None,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    rtype = record_type.strip().lower()
+    if rtype == "student":
+        st = db.query(Student).filter(Student.id == record_id).first()
+        if not st:
+            raise HTTPException(status_code=404, detail="Student not found.")
+        code = hard_delete_student_record(db, st)
+        msg = f"Student {code} permanently deleted."
+    elif rtype == "teacher":
+        t = db.query(Teacher).filter(Teacher.id == record_id).first()
+        if not t:
+            raise HTTPException(status_code=404, detail="Teacher not found.")
+        db.query(SchoolClass).filter(SchoolClass.class_teacher_id == t.id).update({"class_teacher_id": None})
+        db.query(Student).filter(Student.assigned_teacher_id == t.id).update({"assigned_teacher_id": None})
+        db.query(QuestionPaper).filter(QuestionPaper.teacher_id == t.id).update({"teacher_id": None})
+        db.query(TeacherAssignment).filter(TeacherAssignment.teacher_id == t.id).delete()
+        db.query(TeacherAttendance).filter(TeacherAttendance.teacher_id == t.id).delete()
+        db.query(TeacherSalaryPayout).filter(TeacherSalaryPayout.teacher_id == t.id).delete()
+        u = t.user
+        code = t.teacher_code
+        db.delete(t)
+        if u:
+            db.query(AuditLog).filter(AuditLog.user_id == u.id).update({"user_id": None})
+            db.delete(u)
+        msg = f"Teacher {code} permanently deleted."
+    elif rtype == "staff":
+        role = db.query(Role).filter(Role.name == "staff").first()
+        u = db.query(User).filter(User.id == record_id, User.role_id == (role.id if role else -1)).first()
+        if not u:
+            raise HTTPException(status_code=404, detail="Staff account not found.")
+        uname = u.username
+        db.query(AuditLog).filter(AuditLog.user_id == u.id).update({"user_id": None})
+        db.delete(u)
+        msg = f"Staff account {uname} permanently deleted."
+    elif rtype == "examination":
+        ex = db.query(Examination).filter(Examination.id == record_id).first()
+        if not ex:
+            raise HTTPException(status_code=404, detail="Examination not found.")
+        db.query(RevaluationRequest).filter(RevaluationRequest.examination_id == ex.id).delete()
+        db.query(ResultApproval).filter(ResultApproval.examination_id == ex.id).delete()
+        db.query(Mark).filter(Mark.examination_id == ex.id).delete()
+        db.query(ExaminationSubject).filter(ExaminationSubject.examination_id == ex.id).delete()
+        db.query(QuestionPaper).filter(QuestionPaper.examination_id == ex.id).update({"examination_id": None})
+        db.delete(ex)
+        msg = f"Examination #{record_id} and its marks permanently deleted."
+    elif rtype == "question_paper":
+        return admin_delete_question_paper(record_id, request=request, current_user=current_user, db=db)
+    elif rtype == "certificate":
+        cert = db.query(StudentCertificate).filter(StudentCertificate.id == record_id).first()
+        if not cert:
+            raise HTTPException(status_code=404, detail="Certificate not found.")
+        code = cert.certificate_code
+        db.delete(cert)
+        msg = f"Certificate {code} permanently deleted."
+    elif rtype == "announcement":
+        ann = db.query(Announcement).filter(Announcement.id == record_id).first()
+        if not ann:
+            raise HTTPException(status_code=404, detail="Circular / Notice not found.")
+        db.delete(ann)
+        msg = f"Circular / Notice #{record_id} permanently deleted."
+    elif rtype == "revaluation":
+        rv = db.query(RevaluationRequest).filter(RevaluationRequest.id == record_id).first()
+        if not rv:
+            raise HTTPException(status_code=404, detail="Revaluation request not found.")
+        db.delete(rv)
+        msg = f"Revaluation / Scanned Copy request #{record_id} deleted."
+    elif rtype == "payment":
+        pay = db.query(Payment).filter(Payment.id == record_id).first()
+        if not pay:
+            raise HTTPException(status_code=404, detail="Payment not found.")
+        fee = pay.fee
+        if fee and pay.status == "VERIFIED":
+            fee.paid_amount = max(0.0, float(fee.paid_amount) - float(pay.amount))
+            fee.pending_amount = max(0.0, float(fee.total_fees) - float(fee.paid_amount))
+        db.query(FeeReceipt).filter(FeeReceipt.payment_id == pay.id).delete()
+        db.delete(pay)
+        msg = f"Payment #{record_id} deleted and fee balance updated."
+    elif rtype == "salary":
+        sal = db.query(TeacherSalaryPayout).filter(TeacherSalaryPayout.id == record_id).first()
+        if not sal:
+            raise HTTPException(status_code=404, detail="Salary payout not found.")
+        db.delete(sal)
+        msg = f"Salary payout #{record_id} deleted."
+    elif rtype == "notification":
+        n = db.query(Notification).filter(Notification.id == record_id).first()
+        if not n:
+            raise HTTPException(status_code=404, detail="Notification not found.")
+        db.delete(n)
+        msg = f"Notification log #{record_id} deleted."
+    elif rtype == "attendance":
+        a = db.query(Attendance).filter(Attendance.id == record_id).first()
+        if not a:
+            raise HTTPException(status_code=404, detail="Attendance record not found.")
+        db.delete(a)
+        msg = f"Attendance record #{record_id} deleted."
+    elif rtype == "teacher_attendance":
+        ta = db.query(TeacherAttendance).filter(TeacherAttendance.id == record_id).first()
+        if not ta:
+            raise HTTPException(status_code=404, detail="Teacher attendance record not found.")
+        db.delete(ta)
+        msg = f"Teacher attendance record #{record_id} deleted."
+    elif rtype == "subject":
+        sb = db.query(Subject).filter(Subject.id == record_id).first()
+        if not sb:
+            raise HTTPException(status_code=404, detail="Subject not found.")
+        db.query(ClassSubject).filter(ClassSubject.subject_id == sb.id).delete()
+        db.query(TeacherAssignment).filter(TeacherAssignment.subject_id == sb.id).delete()
+        db.query(Mark).filter(Mark.subject_id == sb.id).delete()
+        db.query(ExaminationSubject).filter(ExaminationSubject.subject_id == sb.id).delete()
+        db.delete(sb)
+        msg = f"Subject #{record_id} permanently deleted."
+    elif rtype == "class":
+        cls_obj = db.query(SchoolClass).filter(SchoolClass.id == record_id).first()
+        if not cls_obj:
+            raise HTTPException(status_code=404, detail="Class not found.")
+        if db.query(Student).filter(Student.class_id == cls_obj.id).count() > 0:
+            raise HTTPException(status_code=400, detail="Move or delete students in this class before deleting the class.")
+        db.query(ClassSubject).filter(ClassSubject.class_id == cls_obj.id).delete()
+        db.query(TeacherAssignment).filter(TeacherAssignment.class_id == cls_obj.id).delete()
+        db.delete(cls_obj)
+        msg = f"Class #{record_id} permanently deleted."
+    else:
+        raise HTTPException(status_code=400, detail=f"Unsupported record_type: {record_type}")
+
+    log_audit(db, current_user.id, "ADMIN_DELETE_RECORD", rtype, str(record_id), {"message": msg}, request)
+    db.commit()
+    return {"message": msg}

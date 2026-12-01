@@ -40,6 +40,7 @@ import {
   Award,
   Send,
   ExternalLink,
+  RefreshCw,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
 import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
@@ -169,11 +170,17 @@ export default function AdminPortal() {
   const [adminPapers, setAdminPapers] = useState([]);
   const [previewQp, setPreviewQp] = useState(null);
   const [qpDispatches, setQpDispatches] = useState([]);
+  const [qpGroupResult, setQpGroupResult] = useState(null);
+  const [qpPhoneMap, setQpPhoneMap] = useState({});
   const [revals, setRevals] = useState([]);
   const [certificates, setCertificates] = useState([]);
   const [certRemarksMap, setCertRemarksMap] = useState({});
   const [certDispatches, setCertDispatches] = useState([]);
   const [circDispatches, setCircDispatches] = useState([]);
+  const [delType, setDelType] = useState("student");
+  const [delRecords, setDelRecords] = useState([]);
+  const [delRecordId, setDelRecordId] = useState("");
+  const [delLoading, setDelLoading] = useState(false);
 
   const notify = (text, type = "success") => {
     setToast({ type, text });
@@ -225,6 +232,21 @@ export default function AdminPortal() {
     loadAll();
   }, []);
 
+  const loadDeleteRecords = async (rtype = delType) => {
+    setDelLoading(true);
+    try {
+      const r = await api.get(`/api/admin/records?record_type=${encodeURIComponent(rtype)}`);
+      const list = r.data || [];
+      setDelRecords(list);
+      setDelRecordId(list[0] ? String(list[0].id) : "");
+    } catch {
+      setDelRecords([]);
+      setDelRecordId("");
+    } finally {
+      setDelLoading(false);
+    }
+  };
+
   useEffect(() => {
     if (tab === "settings") {
       api.get("/api/admin/audit-logs").then((r) => setAuditLogs(r.data)).catch(() => {});
@@ -232,12 +254,16 @@ export default function AdminPortal() {
     if (tab === "teachers") {
       api.get("/api/admin/teacher-attendance").then((r) => setTeacherAtt(r.data)).catch(() => {});
     }
-  }, [tab]);
+    if (tab === "delete_records") {
+      loadDeleteRecords(delType);
+    }
+  }, [tab, delType]);
 
   const pendingCount = approvals.filter((a) => a.status === "PENDING").length;
   const pendingFeeCount = (feeData.pending_collections || []).length;
   const pendingSalaryCount = (salaryData.payouts || []).filter((p) => p.status === "PENDING").length;
   const pendingCertCount = certificates.filter((c) => c.status === "PENDING").length;
+  const pendingRevalCount = revals.filter((r) => r.status === "PENDING").length;
 
   const navItems = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -246,6 +272,7 @@ export default function AdminPortal() {
     { id: "classes", label: "Classes & Subjects", icon: BookOpen },
     { id: "examinations", label: "Examinations", icon: Calendar },
     { id: "approvals", label: "Result Approvals", icon: CheckSquare, badge: pendingCount },
+    { id: "revaluations", label: "Revaluation & Scanned Copy", icon: RefreshCw, badge: pendingRevalCount },
     { id: "certificates", label: "Certificates", icon: Award, badge: pendingCertCount },
     { id: "fees", label: "Fee Approvals & Receipts", icon: IndianRupee, badge: pendingFeeCount },
     { id: "salaries", label: "Faculty Salaries", icon: Landmark, badge: pendingSalaryCount },
@@ -253,6 +280,7 @@ export default function AdminPortal() {
     { id: "notifications", label: "WhatsApp & SMS Alerts", icon: Bell },
     { id: "announcements", label: "Official Circulars & News", icon: Megaphone },
     { id: "reports", label: "PDF & Excel Reports", icon: FileSpreadsheet },
+    { id: "delete_records", label: "Delete Any Record", icon: Trash2 },
     { id: "settings", label: "Settings & Audit", icon: Settings },
     { id: "guide", label: "How to Use Guide", icon: HelpCircle },
   ];
@@ -1009,18 +1037,49 @@ export default function AdminPortal() {
             </div>
           </div>
 
-          {qpDispatches.length > 0 && (
-            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2 text-xs">
-              <div className="font-bold text-emerald-900">Secure Question Paper PIN Ready to Send to Authorized Staff</div>
-              <div className="flex flex-wrap gap-2">
-                {qpDispatches.map((d, idx) => (
-                  <div key={idx} className="bg-white p-2 rounded border flex items-center gap-2">
-                    <span><strong>{d.staff_name}</strong> ({d.phone})</span>
-                    {d.whatsapp_url && <a href={d.whatsapp_url} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold">Send PIN WhatsApp</a>}
-                    {d.sms_url && <a href={d.sms_url} className="px-2.5 py-1 rounded bg-navy-900 text-white font-bold">Send PIN SMS</a>}
-                  </div>
-                ))}
+          {(qpDispatches.length > 0 || qpGroupResult) && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-2.5 text-xs">
+              <div className="font-bold text-emerald-900">
+                Secure Question Paper PIN Dispatch (Tap Phone / Tap WhatsApp Group / Auto Sent)
               </div>
+              {qpGroupResult && (
+                <div className="bg-white p-2.5 rounded-lg border border-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                  <span>Group Broadcast Ready (<strong>AKQP-{qpGroupResult.id}</strong> • PIN: <strong className="font-mono">{qpGroupResult.staff_download_pin}</strong>)</span>
+                  <div className="flex flex-wrap gap-2">
+                    {qpGroupResult.whatsapp_group_share_url && (
+                      <a
+                        href={qpGroupResult.whatsapp_group_share_url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="px-3 py-1 rounded bg-emerald-700 text-white font-bold"
+                      >
+                        Tap Share to WhatsApp Group
+                      </a>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(qpGroupResult.group_message_text || "");
+                        notify("Question paper message + PIN copied for Group!");
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border text-slate-800 font-bold"
+                    >
+                      <Copy className="w-3 h-3" /> Copy for Group
+                    </button>
+                  </div>
+                </div>
+              )}
+              {qpDispatches.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {qpDispatches.map((d, idx) => (
+                    <div key={idx} className="bg-white p-2 rounded border flex flex-wrap items-center gap-2">
+                      <span><strong>{d.staff_name}</strong> ({d.phone})</span>
+                      {d.whatsapp_url && <a href={d.whatsapp_url} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold">Send PIN WhatsApp</a>}
+                      {d.sms_url && <a href={d.sms_url} className="px-2.5 py-1 rounded bg-navy-900 text-white font-bold">Send PIN SMS</a>}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
 
@@ -1035,9 +1094,24 @@ export default function AdminPortal() {
                         {p.admin_approved ? "Approved & Sent" : "Pending Review"}
                       </span>
                     </div>
-                    <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
-                      <Clock className="w-3.5 h-3.5" /> Submitted: {p.submitted_at_label}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
+                        <Clock className="w-3.5 h-3.5" /> Submitted: {p.submitted_at_label}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm(`Permanently delete Question Paper AKQP-${p.id} (${p.title})?`)) return;
+                          await api.delete(`/api/admin/question-papers/${p.id}`);
+                          notify(`Question paper AKQP-${p.id} deleted.`);
+                          loadAll();
+                        }}
+                        className="p-1 rounded bg-red-50 text-red-600 hover:bg-red-100"
+                        title="Delete Question Paper"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                   <h4 className="font-bold text-navy-900 text-base mt-2">{p.title}</h4>
                   <div className="text-xs text-slate-600 mt-1 space-y-0.5">
@@ -1066,54 +1140,85 @@ export default function AdminPortal() {
                     )}
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewQp(p)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-navy-900 hover:bg-royal-700 text-white text-xs font-bold"
-                  >
-                    <Eye className="w-4 h-4" /> Preview Standard Text
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openAuthorizedPdf(`/api/admin/question-papers/${p.id}/pdf`, `AK_ADMIN_CONFIDENTIAL_QP_${p.id}.pdf`)}
-                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white text-xs font-bold"
-                  >
-                    <Download className="w-4 h-4" /> Open / Save PDF
-                  </button>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const res = await api.post(`/api/admin/question-papers/${p.id}/approve`, {
-                        regenerate_pin: false,
-                        send_notifications: true,
-                      });
-                      notify(res.data.message);
-                      setQpDispatches(res.data.dispatches || []);
-                      loadAll();
-                    }}
-                    className={`${p.admin_approved ? "" : "sm:col-span-2"} inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold`}
-                  >
-                    <Check className="w-4 h-4" /> {p.admin_approved ? "Resend Current PIN to Staff" : "Approve Paper & Auto-Create Secure Staff PIN"}
-                  </button>
-                  {p.admin_approved && (
+                <div className="space-y-2">
+                  <input
+                    placeholder="Optional Custom Phone / Staff Mobile to Send PIN (+91...)"
+                    value={qpPhoneMap[p.id] || ""}
+                    onChange={(e) => setQpPhoneMap({ ...qpPhoneMap, [p.id]: e.target.value })}
+                    className="w-full rounded-lg border px-3 py-1.5 text-xs"
+                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewQp(p)}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-navy-900 hover:bg-royal-700 text-white text-xs font-bold"
+                    >
+                      <Eye className="w-4 h-4" /> Preview Standard Text
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openAuthorizedPdf(`/api/admin/question-papers/${p.id}/pdf`, `AK_ADMIN_CONFIDENTIAL_QP_${p.id}.pdf`)}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white text-xs font-bold"
+                    >
+                      <Download className="w-4 h-4" /> Open / Save QP PDF
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openAuthorizedPdf(`/api/admin/question-papers/${p.id}/scheme-pdf`, `AK_Answer_Scheme_AKQP_${p.id}.pdf`)}
+                      className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"
+                    >
+                      <Download className="w-4 h-4" /> View Separate Answer Scheme PDF
+                    </button>
                     <button
                       type="button"
                       onClick={async () => {
-                        if (!window.confirm(`Generate a NEW PIN for AKQP-${p.id}? The previous PIN (${p.staff_download_pin}) will stop working.`)) return;
                         const res = await api.post(`/api/admin/question-papers/${p.id}/approve`, {
-                          regenerate_pin: true,
+                          regenerate_pin: false,
                           send_notifications: true,
+                          staff_phone: (qpPhoneMap[p.id] || "").trim() || null,
                         });
                         notify(res.data.message);
                         setQpDispatches(res.data.dispatches || []);
+                        setQpGroupResult(res.data);
                         loadAll();
                       }}
-                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-600 text-indigo-700 hover:bg-indigo-50 text-xs font-bold"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
                     >
-                      <KeyRound className="w-4 h-4" /> Generate New PIN
+                      <Send className="w-3.5 h-3.5" /> {p.admin_approved ? "Send PIN to Phone / Staff" : "Approve & Send PIN"}
                     </button>
-                  )}
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const res = await api.post(`/api/admin/question-papers/${p.id}/send-group`);
+                        notify(res.data.message);
+                        setQpGroupResult(res.data);
+                        loadAll();
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-bold"
+                    >
+                      <Send className="w-3.5 h-3.5" /> Send to Group (Tap / Auto)
+                    </button>
+                    {p.admin_approved && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm(`Generate a NEW PIN for AKQP-${p.id}? The previous PIN (${p.staff_download_pin}) will stop working.`)) return;
+                          const res = await api.post(`/api/admin/question-papers/${p.id}/approve`, {
+                            regenerate_pin: true,
+                            send_notifications: true,
+                            staff_phone: (qpPhoneMap[p.id] || "").trim() || null,
+                          });
+                          notify(res.data.message);
+                          setQpDispatches(res.data.dispatches || []);
+                          setQpGroupResult(res.data);
+                          loadAll();
+                        }}
+                        className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-600 text-indigo-700 hover:bg-indigo-50 text-xs font-bold"
+                      >
+                        <KeyRound className="w-3.5 h-3.5" /> Generate New PIN
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}
@@ -1933,6 +2038,13 @@ export default function AdminPortal() {
         </div>
       )}
 
+      {/* DEDICATED REVALUATION, RE-TOTALLING & SCANNED ANSWER SCRIPT TAB */}
+      {tab === "revaluations" && (
+        <div className="space-y-4">
+          <RevaluationReviewPanel revals={revals} apiPrefix="/api/admin" onReviewed={loadAll} notify={notify} />
+        </div>
+      )}
+
       {/* NOTIFICATIONS (WHATSAPP & SMS ALERTS) */}
       {tab === "notifications" && (
         <div className="space-y-6">
@@ -2485,6 +2597,91 @@ export default function AdminPortal() {
                 </div>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* UNIVERSAL RECORD DELETE BY DROPDOWN */}
+      {tab === "delete_records" && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-2xl p-6 shadow-sm border space-y-4">
+            <div>
+              <h3 className="font-bold text-navy-900 text-lg">Delete Any Record from Database (Dropdown Manager)</h3>
+              <p className="text-xs text-slate-600">
+                Select any record category below, choose the exact item from the live PostgreSQL dropdown, and permanently delete it.
+              </p>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-4 text-sm">
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">1. Select Record Category</label>
+                <select
+                  value={delType}
+                  onChange={(e) => setDelType(e.target.value)}
+                  className="w-full rounded-xl border px-3 py-2.5 bg-white font-semibold"
+                >
+                  <option value="student">Students (Permanent Delete)</option>
+                  <option value="question_paper">Question Papers</option>
+                  <option value="examination">Examinations &amp; Marks</option>
+                  <option value="revaluation">Revaluation / Scanned Copy Requests</option>
+                  <option value="certificate">Student Certificates</option>
+                  <option value="announcement">Official Circulars &amp; News</option>
+                  <option value="payment">Fee Payments &amp; Receipts</option>
+                  <option value="salary">Teacher Salary Payouts</option>
+                  <option value="teacher">Teachers</option>
+                  <option value="staff">Staff Accounts</option>
+                  <option value="notification">Notification / SMS / WhatsApp Logs</option>
+                  <option value="attendance">Student Attendance Records</option>
+                  <option value="teacher_attendance">Teacher Attendance Records</option>
+                  <option value="subject">Subjects</option>
+                  <option value="class">Classes</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-600 mb-1">
+                  2. Select Record to Delete ({delLoading ? "Loading..." : `${delRecords.length} found`})
+                </label>
+                <select
+                  value={delRecordId}
+                  onChange={(e) => setDelRecordId(e.target.value)}
+                  className="w-full rounded-xl border px-3 py-2.5 bg-white"
+                >
+                  {delRecords.length === 0 ? (
+                    <option value="">-- No records in this category --</option>
+                  ) : (
+                    delRecords.map((rec) => (
+                      <option key={rec.id} value={rec.id}>{rec.label}</option>
+                    ))
+                  )}
+                </select>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-3 pt-1">
+              <button
+                type="button"
+                disabled={!delRecordId || delLoading}
+                onClick={async () => {
+                  const chosen = delRecords.find((r) => String(r.id) === String(delRecordId));
+                  if (!window.confirm(`Permanently delete "${chosen?.label || delRecordId}" from ${delType}?`)) return;
+                  try {
+                    const res = await api.delete(`/api/admin/records/${delType}/${delRecordId}`);
+                    notify(res.data.message);
+                    await Promise.all([loadDeleteRecords(delType), loadAll()]);
+                  } catch (err) {
+                    notify(err.response?.data?.detail || "Could not delete selected record.", "error");
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold disabled:opacity-50"
+              >
+                <Trash2 className="w-4 h-4" /> Delete Selected Record Permanently
+              </button>
+              <button
+                type="button"
+                onClick={() => loadDeleteRecords(delType)}
+                className="px-4 py-2.5 rounded-xl border text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Refresh Dropdown List
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
 import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
-import api, { downloadAuthorizedFile } from "../api/client";
+import api, { downloadAuthorizedFile, openAuthorizedPdf } from "../api/client";
 
 const QUESTION_TYPES = [
   { value: "MCQ", label: "Multiple Choice Question (MCQ)" },
@@ -347,6 +347,7 @@ export default function TeacherPortal() {
           question_text: q.question_text || "",
           marks: Number(q.marks) || 1,
           correct_answer: q.correct_answer || "",
+          explanation: q.explanation || "",
           match_pairs: (q.match_pairs || []).length ? q.match_pairs : [{ left: "", right: "" }],
           options: (q.options || []).length
             ? q.options
@@ -2001,12 +2002,36 @@ export default function TeacherPortal() {
                   </div>
                   <div className="text-[11px] text-slate-400 mt-1">PDF embeds a Verification QR code on every page.</div>
                 </div>
-                <button
-                  onClick={() => downloadAuthorizedFile(`/api/teacher/question-papers/${p.id}/pdf`, `AK_QuestionPaper_${p.id}.pdf`)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 text-white text-xs font-semibold shrink-0"
-                >
-                  <Download className="w-3.5 h-3.5" /> PDF
-                </button>
+                <div className="flex flex-col gap-1.5 shrink-0">
+                  <button
+                    onClick={() => openAuthorizedPdf(`/api/teacher/question-papers/${p.id}/pdf`, `AK_QuestionPaper_${p.id}.pdf`)}
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 text-white text-xs font-semibold"
+                  >
+                    <Download className="w-3.5 h-3.5" /> QP PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await api.post(`/api/teacher/question-papers/${p.id}/generate-scheme`);
+                        notify(res.data.message);
+                        await openAuthorizedPdf(`/api/teacher/question-papers/${p.id}/scheme-pdf`, `AK_Answer_Scheme_AKQP_${p.id}.pdf`);
+                      } catch (err) {
+                        notify(err.parsedMessage || err.response?.data?.detail || "Could not generate Answer Scheme.", "error");
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold"
+                  >
+                    Gemini Scheme PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openAuthorizedPdf(`/api/teacher/question-papers/${p.id}/scheme-pdf`, `AK_Answer_Scheme_AKQP_${p.id}.pdf`)}
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1 rounded-lg border border-navy-900 text-navy-900 text-[11px] font-bold"
+                  >
+                    <Download className="w-3 h-3" /> Scheme PDF Only
+                  </button>
+                </div>
               </div>
             ))}
           </div>

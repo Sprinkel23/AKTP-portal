@@ -702,6 +702,22 @@ def run_verification():
         matched_qp = next(p for p in t_qp_list if p["id"] == ai_qp_id)
         assert matched_qp.get("submitted_at_label") and matched_qp.get("exam_name")
 
+        t_sch_gen = client.post(
+            f"/api/teacher/question-papers/{ai_qp_id}/generate-scheme",
+            headers=auth_header(teacher_auth["access_token"]),
+        )
+        assert t_sch_gen.status_code == 200, t_sch_gen.text
+        t_sch_pdf = client.get(
+            f"/api/teacher/question-papers/{ai_qp_id}/scheme-pdf",
+            headers=auth_header(teacher_auth["access_token"]),
+        )
+        assert t_sch_pdf.status_code == 200 and t_sch_pdf.content.startswith(b"%PDF")
+        a_sch_pdf = client.get(
+            f"/api/admin/question-papers/{ai_qp_id}/scheme-pdf",
+            headers=auth_header(admin_auth["access_token"]),
+        )
+        assert a_sch_pdf.status_code == 200 and a_sch_pdf.content.startswith(b"%PDF")
+
         qr_qp_ver = client.get(f"/api/public/verify-question-paper?qp={ai_qp_id}")
         assert qr_qp_ver.status_code == 200 and qr_qp_ver.json()["verified"] is True
         assert qr_qp_ver.json()["paper_code"] == f"AKQP-{ai_qp_id}"
@@ -743,6 +759,11 @@ def run_verification():
         adm_qp_after = client.get("/api/admin/question-papers", headers=auth_header(admin_auth["access_token"])).json()
         matched_adm_qp = next(p for p in adm_qp_after if p["id"] == ai_qp_id)
         assert matched_adm_qp["staff_download_count"] >= 1 and matched_adm_qp.get("staff_downloaded_at_label")
+        grp_qp = client.post(
+            f"/api/admin/question-papers/{ai_qp_id}/send-group",
+            headers=auth_header(admin_auth["access_token"]),
+        )
+        assert grp_qp.status_code == 200 and grp_qp.json()["whatsapp_group_share_url"].startswith("https://wa.me/?text=")
 
         # Staff initial load endpoints (classes, students, examinations, question-papers, fees, marks matrix)
         stf_cls = client.get("/api/staff/classes", headers=auth_header(staff_auth["access_token"]))
@@ -986,6 +1007,14 @@ def run_verification():
         )
         assert cir_send.status_code == 200 and len(cir_send.json()["dispatches"]) > 0
         client.delete(f"/api/admin/announcements/{cir_id}", headers=auth_header(admin_auth["access_token"]))
+
+        # Dropdown Delete Manager & Section-Suffix Marks Card Verify
+        suf_verify = client.get(f"/api/public/verify-markscard?code={student_auth['user']['student_code']}A&exam={exam_id}")
+        assert suf_verify.status_code == 200 and suf_verify.json()["verified"] is True
+        rec_list = client.get("/api/admin/records?record_type=question_paper", headers=auth_header(admin_auth["access_token"])).json()
+        assert any(r["id"] == ai_qp_id for r in rec_list)
+        del_rec = client.delete(f"/api/admin/records/question_paper/{ai_qp_id}", headers=auth_header(admin_auth["access_token"]))
+        assert del_rec.status_code == 200, del_rec.text
 
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")
 

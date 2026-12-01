@@ -1,11 +1,12 @@
 import React, { useState } from "react";
-import { RefreshCw, Check, X, Upload, FileText } from "lucide-react";
+import { RefreshCw, Check, X, Upload, FileText, Copy } from "lucide-react";
 import api, { openAssetViewer } from "../api/client";
 
 export default function RevaluationReviewPanel({ revals, apiPrefix, onReviewed, notify }) {
   const [editMap, setEditMap] = useState({});
   const [busyId, setBusyId] = useState(null);
   const [uploadingId, setUploadingId] = useState(null);
+  const [lastDispatches, setLastDispatches] = useState([]);
 
   const getDraft = (rv) =>
     editMap[rv.id] || {
@@ -27,6 +28,7 @@ export default function RevaluationReviewPanel({ revals, apiPrefix, onReviewed, 
         send_notifications: true,
       });
       notify(res.data.message);
+      setLastDispatches(res.data.dispatches || []);
       if (onReviewed) await onReviewed();
     } catch (err) {
       notify(err.response?.data?.detail || "Could not review revaluation request.", "error");
@@ -43,6 +45,7 @@ export default function RevaluationReviewPanel({ revals, apiPrefix, onReviewed, 
       fd.append("file", file);
       const res = await api.post(`${apiPrefix}/revaluations/${rv.id}/upload-script`, fd);
       notify(res.data.message);
+      setLastDispatches(res.data.dispatches || []);
       if (onReviewed) await onReviewed();
     } catch (err) {
       notify(err.response?.data?.detail || "Could not upload scanned answer script.", "error");
@@ -68,6 +71,49 @@ export default function RevaluationReviewPanel({ revals, apiPrefix, onReviewed, 
           </div>
         </div>
       </div>
+
+      {lastDispatches.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 space-y-2 text-xs">
+          <div className="font-bold text-emerald-950">Student / Parent Dispatch Links Ready (Tap WhatsApp, SMS, or Share to Group)</div>
+          <div className="space-y-1.5">
+            {lastDispatches.map((d, i) => (
+              <div key={i} className="bg-white p-2 rounded-lg border flex flex-wrap items-center justify-between gap-2">
+                <span>Phone: <strong className="font-mono">{d.phone}</strong></span>
+                <div className="flex flex-wrap gap-1.5">
+                  {d.whatsapp_url && (
+                    <a href={d.whatsapp_url} target="_blank" rel="noreferrer" className="px-2.5 py-1 rounded bg-emerald-600 text-white font-bold">
+                      Send WhatsApp
+                    </a>
+                  )}
+                  {d.sms_url && (
+                    <a href={d.sms_url} className="px-2.5 py-1 rounded bg-[#081B4B] text-white font-bold">
+                      Send SMS
+                    </a>
+                  )}
+                  <a
+                    href={`https://wa.me/?text=${encodeURIComponent("AK Tuition — Revaluation / Scanned Answer Script Update is now published in Student Portal: https://aktp-portal.netlify.app/student")}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-2.5 py-1 rounded bg-indigo-700 text-white font-bold"
+                  >
+                    Share to Group
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(`AK Tuition — Revaluation / Scanned Answer Script Update published for ${d.phone}. Student Portal: https://aktp-portal.netlify.app/student`);
+                      notify("Update message copied for WhatsApp Group!");
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border text-slate-700 font-bold"
+                  >
+                    <Copy className="w-3 h-3" /> Copy
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {(!revals || revals.length === 0) ? (
         <div className="p-6 text-center text-xs text-slate-500 border rounded-xl bg-slate-50">
@@ -147,7 +193,7 @@ export default function RevaluationReviewPanel({ revals, apiPrefix, onReviewed, 
                             onClick={() => handleReview(rv, "APPROVE")}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
                           >
-                            <Check className="w-3 h-3" /> Approve
+                            <Check className="w-3 h-3" /> Approve &amp; Send
                           </button>
                           <button
                             type="button"
