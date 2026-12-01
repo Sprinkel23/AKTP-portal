@@ -369,7 +369,7 @@ def _format_official_result_payload(db: Session, st: Student, target_exam_id: in
             status_code=410,
             detail="This declared result link has expired (15-day public access window ended). Please log in to the Student or Parent Portal for archive access.",
         )
-    dl_token = create_signed_payload({"sid": st.id, "exid": ex.id}, expire_minutes=30)
+    dl_token = create_signed_payload({"sid": st.id, "exid": ex.id}, expire_minutes=60 * 12)
     return {
         "examination_id": ex.id,
         "examination_name": ex.name,
@@ -937,7 +937,8 @@ def ak_ai_assistant(
 @router.get("/results/revaluations")
 def list_public_result_revaluations(token: str = Query(...), db: Session = Depends(get_db)):
     data = decode_signed_payload(token)
-    sid, eid = data.get("sid"), data.get("eid")
+    sid = data.get("sid")
+    eid = data.get("eid") or data.get("exid")
     if not sid or not eid:
         raise HTTPException(status_code=400, detail="Invalid result verification token.")
     return list_revaluations_serialized(db, student_id=int(sid), examination_id=int(eid))
@@ -946,7 +947,8 @@ def list_public_result_revaluations(token: str = Query(...), db: Session = Depen
 @router.post("/results/revaluation")
 def submit_public_result_revaluation(payload: PublicRevaluationCreateRequest, db: Session = Depends(get_db)):
     data = decode_signed_payload(payload.token)
-    sid, eid = data.get("sid"), data.get("eid")
+    sid = data.get("sid")
+    eid = data.get("eid") or data.get("exid")
     if not sid or not eid:
         raise HTTPException(status_code=400, detail="Invalid or expired result token. Please look up your result again.")
     st = db.query(Student).filter(Student.id == int(sid), Student.is_active == True).first()

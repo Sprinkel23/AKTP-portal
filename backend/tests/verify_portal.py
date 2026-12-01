@@ -892,6 +892,27 @@ def run_verification():
         )
         assert adm_rv_rej.status_code == 200 and adm_rv_rej.json()["item"]["status"] == "REJECTED"
 
+        # Public /results lookup token shape uses 'exid' (ensure both 'eid' and 'exid' tokens work!)
+        from app.security import create_signed_payload as _mk_tok
+        exid_tok = _mk_tok({"sid": student_auth["user"]["student_id"], "exid": exam_id}, expire_minutes=60)
+        exid_list_res = client.get(f"/api/public/results/revaluations?token={exid_tok}")
+        assert exid_list_res.status_code == 200 and any(r["id"] == pub_rv_id for r in exid_list_res.json())
+        exid_post_res = client.post(
+            "/api/public/results/revaluation",
+            json={
+                "token": exid_tok,
+                "subject_name": st_rv_sub["subject"],
+                "request_type": "RE_ENTRY",
+                "expected_marks": 100,
+                "reason": "Expecting more marks after section verification",
+            },
+        )
+        assert exid_post_res.status_code == 200, exid_post_res.text
+        client.delete(
+            f"/api/admin/records/revaluation/{exid_post_res.json()['item']['id']}",
+            headers=auth_header(admin_auth["access_token"]),
+        )
+
         # Scanned Copy of Answer Script + Re-Totalling check
         sc_req = client.post(
             "/api/student/revaluations",
