@@ -33,23 +33,48 @@ export function resolveAssetUrl(path) {
   return `${API_BASE_URL}${path}`;
 }
 
+async function rethrowBlobApiError(err, fallback = "Unable to open document.") {
+  if (err?.response?.data instanceof Blob) {
+    try {
+      const txt = await err.response.data.text();
+      const parsed = JSON.parse(txt);
+      if (parsed?.detail) {
+        err.parsedMessage = parsed.detail;
+        throw err;
+      }
+    } catch (inner) {
+      if (inner === err) throw err;
+    }
+  }
+  err.parsedMessage = err?.response?.data?.detail || fallback;
+  throw err;
+}
+
 export async function downloadAuthorizedFile(url, filename) {
-  const response = await api.get(url, { responseType: "blob" });
-  const mime = response.headers?.["content-type"] || (filename.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream");
-  const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: mime }));
-  const link = document.createElement("a");
-  link.href = blobUrl;
-  link.setAttribute("download", filename);
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.URL.revokeObjectURL(blobUrl);
+  try {
+    const response = await api.get(url, { responseType: "blob" });
+    const mime = response.headers?.["content-type"] || (filename.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream");
+    const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: mime }));
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.setAttribute("download", filename);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.URL.revokeObjectURL(blobUrl);
+  } catch (err) {
+    await rethrowBlobApiError(err, "Download failed.");
+  }
 }
 
 export async function openAuthorizedPdf(url, filename = "AK_Document.pdf") {
-  const response = await api.get(url, { responseType: "blob" });
-  const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: "application/pdf" }));
-  window.dispatchEvent(new CustomEvent("aktp-open-pdf", { detail: { blobUrl, filename, title: filename, isImage: false } }));
+  try {
+    const response = await api.get(url, { responseType: "blob" });
+    const blobUrl = window.URL.createObjectURL(new Blob([response.data], { type: "application/pdf" }));
+    window.dispatchEvent(new CustomEvent("aktp-open-pdf", { detail: { blobUrl, filename, title: filename, isImage: false } }));
+  } catch (err) {
+    await rethrowBlobApiError(err, "Could not open PDF document.");
+  }
 }
 
 export function openAssetViewer(dataOrUrl, filename = "AK_Document") {

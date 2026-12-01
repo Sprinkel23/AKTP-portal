@@ -15,7 +15,7 @@ import {
 import PortalLayout from "../components/PortalLayout";
 import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
 import QuestionPaperPreviewModal from "../components/QuestionPaperPreviewModal";
-import api, { downloadAuthorizedFile } from "../api/client";
+import api, { downloadAuthorizedFile, openAuthorizedPdf } from "../api/client";
 
 export default function StaffPortal() {
   const [tab, setTab] = useState("dashboard");
@@ -67,6 +67,7 @@ export default function StaffPortal() {
   });
   const [lastFeeReceipt, setLastFeeReceipt] = useState(null);
   const [pinMap, setPinMap] = useState({});
+  const [pinInbox, setPinInbox] = useState([]);
   const [previewQp, setPreviewQp] = useState(null);
   const [previewPin, setPreviewPin] = useState("");
 
@@ -81,12 +82,13 @@ export default function StaffPortal() {
         console.error(err);
         return { data: fallback };
       });
-      const [dRes, clsRes, stRes, exRes, qpRes, feeRes, sumRes, rvRes] = await Promise.all([
+      const [dRes, clsRes, stRes, exRes, qpRes, pinRes, feeRes, sumRes, rvRes] = await Promise.all([
         safe(api.get("/api/staff/dashboard"), null),
         safe(api.get("/api/staff/classes"), { classes: [], subjects: [] }),
         safe(api.get("/api/staff/students"), []),
         safe(api.get("/api/staff/examinations"), []),
         safe(api.get("/api/staff/question-papers"), []),
+        safe(api.get("/api/staff/question-papers/pin-inbox"), []),
         safe(api.get("/api/staff/fees/collections"), { students: [], collections: [] }),
         safe(api.get("/api/staff/results-summary?include_pending=true"), { rows: [] }),
         safe(api.get("/api/staff/revaluations"), []),
@@ -100,6 +102,7 @@ export default function StaffPortal() {
       setStudents(stList);
       setExams(exRes.data || []);
       setPapers(qpRes.data || []);
+      setPinInbox(pinRes.data || []);
       setFeeData(feeRes.data || { students: [], collections: [] });
       setResultRows(sumRes.data?.rows || []);
       setRevals(rvRes.data || []);
@@ -878,10 +881,39 @@ export default function StaffPortal() {
             <div>
               <div className="font-bold text-sm">Authorized Staff Confidential Question Paper Vault (PIN Protected)</div>
               <p className="mt-0.5">
-                Only Administrator-approved papers appear here. Enter the <strong>6-digit Secure PIN</strong> issued by Admin to unlock Standard Selectable Preview or download the PDF (stamping light transparent Subject/AK watermarks, download timestamp, and page QR verification).
+                Only Administrator-approved papers appear here. Enter the <strong>6-digit Secure PIN</strong> issued by Admin (or click <strong>Use Dispatched PIN</strong> below) to unlock Standard Selectable Preview or open the PDF (stamping light transparent Subject/AK watermarks, download timestamp, and page QR verification).
               </p>
             </div>
           </div>
+
+          {pinInbox.length > 0 && (
+            <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 space-y-2 text-xs">
+              <div className="font-bold text-indigo-950 flex items-center gap-1.5">
+                <KeyRound className="w-4 h-4 text-indigo-700" /> Secure Staff PINs Dispatched by Administrator ({pinInbox.length})
+              </div>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {pinInbox.map((item) => (
+                  <div key={item.paper_id} className="bg-white rounded-xl p-2.5 border border-indigo-200 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-[#081B4B] truncate">{item.paper_code} • {item.title}</div>
+                      <div className="text-[11px] text-slate-600">{item.class_name} • {item.subject_name}</div>
+                      <div className="font-mono font-extrabold text-indigo-800 mt-0.5">PIN: {item.staff_download_pin}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPinMap((prev) => ({ ...prev, [item.paper_id]: item.staff_download_pin }));
+                        notify(`PIN ${item.staff_download_pin} filled for ${item.paper_code}. Click Unlock Selectable Text or Open PDF!`);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white font-bold shrink-0 text-[11px]"
+                    >
+                      Use PIN
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="grid sm:grid-cols-2 gap-4">
             {papers.map((p) => {
@@ -948,19 +980,19 @@ export default function StaffPortal() {
                             return;
                           }
                           try {
-                            await downloadAuthorizedFile(
+                            await openAuthorizedPdf(
                               `/api/staff/question-papers/${p.id}/pdf?pin=${encodeURIComponent(enteredPin.trim())}`,
                               `AK_CONFIDENTIAL_QP_${p.id}.pdf`
                             );
-                            notify(`Question paper AKQP-${p.id} downloaded cleanly!`);
+                            notify(`Question paper AKQP-${p.id} opened cleanly!`);
                             loadAll();
                           } catch (err) {
-                            notify(err.response?.data?.detail || "Invalid Secure PIN or download failed.", "error");
+                            notify(err.parsedMessage || err.response?.data?.detail || "Invalid Secure PIN or download failed.", "error");
                           }
                         }}
                         className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white text-xs font-bold"
                       >
-                        <Download className="w-4 h-4" /> Verify PIN &amp; Download PDF
+                        <Download className="w-4 h-4" /> Verify PIN &amp; Open PDF
                       </button>
                     </div>
                   </div>
@@ -980,13 +1012,13 @@ export default function StaffPortal() {
             onCopied={(msg) => notify(msg)}
             onDownloadPdf={async () => {
               try {
-                await downloadAuthorizedFile(
+                await openAuthorizedPdf(
                   `/api/staff/question-papers/${previewQp.id}/pdf?pin=${encodeURIComponent(previewPin)}`,
                   `AK_CONFIDENTIAL_QP_${previewQp.id}.pdf`
                 );
                 loadAll();
               } catch (err) {
-                notify(err.response?.data?.detail || "Download failed.", "error");
+                notify(err.parsedMessage || err.response?.data?.detail || "Download failed.", "error");
               }
             }}
           />

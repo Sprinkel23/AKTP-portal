@@ -1085,17 +1085,35 @@ export default function AdminPortal() {
                     type="button"
                     onClick={async () => {
                       const res = await api.post(`/api/admin/question-papers/${p.id}/approve`, {
-                        regenerate_pin: Boolean(p.admin_approved),
+                        regenerate_pin: false,
                         send_notifications: true,
                       });
                       notify(res.data.message);
                       setQpDispatches(res.data.dispatches || []);
                       loadAll();
                     }}
-                    className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold"
+                    className={`${p.admin_approved ? "" : "sm:col-span-2"} inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold`}
                   >
-                    <Check className="w-4 h-4" /> {p.admin_approved ? "Regenerate PIN & Resend to Authorized Staff" : "Approve Paper & Auto-Create Secure Staff PIN"}
+                    <Check className="w-4 h-4" /> {p.admin_approved ? "Resend Current PIN to Staff" : "Approve Paper & Auto-Create Secure Staff PIN"}
                   </button>
+                  {p.admin_approved && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (!window.confirm(`Generate a NEW PIN for AKQP-${p.id}? The previous PIN (${p.staff_download_pin}) will stop working.`)) return;
+                        const res = await api.post(`/api/admin/question-papers/${p.id}/approve`, {
+                          regenerate_pin: true,
+                          send_notifications: true,
+                        });
+                        notify(res.data.message);
+                        setQpDispatches(res.data.dispatches || []);
+                        loadAll();
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-indigo-600 text-indigo-700 hover:bg-indigo-50 text-xs font-bold"
+                    >
+                      <KeyRound className="w-4 h-4" /> Generate New PIN
+                    </button>
+                  )}
                 </div>
               </div>
             ))}

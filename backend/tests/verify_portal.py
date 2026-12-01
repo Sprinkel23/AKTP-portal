@@ -723,7 +723,9 @@ def run_verification():
         qp_pin = adm_qp_approve.json()["staff_download_pin"]
         assert len(qp_pin) == 6 and qp_pin.isdigit()
 
-        # Staff sees approved paper, wrong PIN fails (403), right PIN unlocks selectable preview & PDF download + records download time
+        # Staff sees approved paper + PIN in Authorized PIN Inbox, wrong PIN fails (403), right PIN unlocks selectable preview & PDF download + records download time
+        pin_inbox = client.get("/api/staff/question-papers/pin-inbox", headers=auth_header(staff_auth["access_token"])).json()
+        assert any(i["paper_id"] == ai_qp_id and i["staff_download_pin"] == qp_pin for i in pin_inbox)
         approved_staff_list = client.get("/api/staff/question-papers", headers=auth_header(staff_auth["access_token"])).json()
         assert any(p["id"] == ai_qp_id for p in approved_staff_list)
         assert client.get(f"/api/staff/question-papers/{ai_qp_id}/pdf?pin=999999", headers=auth_header(staff_auth["access_token"])).status_code == 403

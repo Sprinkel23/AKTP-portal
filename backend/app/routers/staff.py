@@ -636,6 +636,33 @@ def staff_list_question_papers(db: Session = Depends(get_db)):
     ]
 
 
+@router.get("/question-papers/pin-inbox")
+def staff_question_paper_pin_inbox(
+    current_user: User = Depends(require_roles(["staff"])),
+    db: Session = Depends(get_db),
+):
+    """Secure authorized-staff inbox showing active Admin-approved question paper PINs."""
+    papers = (
+        db.query(QuestionPaper)
+        .filter(QuestionPaper.admin_approved == True, QuestionPaper.staff_download_pin.isnot(None))
+        .order_by(QuestionPaper.approved_at.desc(), QuestionPaper.id.desc())
+        .all()
+    )
+    return [
+        {
+            "paper_id": qp.id,
+            "paper_code": f"AKQP-{qp.id}",
+            "title": qp.title,
+            "class_name": f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
+            "subject_name": qp.subject.name if qp.subject else "",
+            "staff_download_pin": qp.staff_download_pin,
+            "approved_at_label": _fmt_ist(qp.approved_at) if qp.approved_at else None,
+            "staff_name": current_user.full_name,
+        }
+        for qp in papers
+    ]
+
+
 def _verify_staff_qp_access(qp: Optional[QuestionPaper], pin: Optional[str]) -> QuestionPaper:
     if not qp:
         raise HTTPException(status_code=404, detail="Question paper not found.")
