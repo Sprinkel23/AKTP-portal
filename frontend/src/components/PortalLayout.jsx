@@ -165,6 +165,12 @@ export default function PortalLayout({ title, subtitle, navItems, activeTab, onS
           </div>
           <div className="flex items-center gap-2">
             <Link
+              to="/overall-marksheet"
+              className="text-xs font-semibold text-[#081B4B] bg-amber-50 hover:bg-amber-100 px-3 py-1.5 rounded-lg border border-amber-200 transition"
+            >
+              Overall Marksheet
+            </Link>
+            <Link
               to="/enquiry"
               className="text-xs font-semibold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 rounded-lg border border-emerald-200 transition"
             >

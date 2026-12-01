@@ -1,12 +1,13 @@
 import hashlib
 import io
+import math
 from datetime import datetime
 from pathlib import Path
 from typing import Any, List, Optional
 
 from reportlab.graphics import renderPDF
 from reportlab.graphics.barcode.qr import QrCodeWidget
-from reportlab.graphics.shapes import Drawing
+from reportlab.graphics.shapes import Circle, Drawing, Line, Polygon, Rect, String
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4, landscape
@@ -471,58 +472,67 @@ def generate_overall_result_sheet_pdf(
     director_name: str = "G. Akash, B.E.",
     director_designation: str = "Director, AK Tuition",
     signature_path: Optional[str] = None,
+    subject_columns: Optional[List[dict]] = None,
 ) -> bytes:
-    """Generate a standard university/board-grade Overall Student Result Ledger PDF with summary KPIs & Official Seal."""
+    """Generate a Banner/Poster-Format Consolidated Result Gazette PDF with Individual Subject Columns & Official Seal."""
     buf = io.BytesIO()
     pagesize = landscape(A4)
     doc = SimpleDocTemplate(
         buf,
         pagesize=pagesize,
-        leftMargin=14 * mm,
-        rightMargin=14 * mm,
-        topMargin=14 * mm,
-        bottomMargin=14 * mm,
+        leftMargin=11 * mm,
+        rightMargin=11 * mm,
+        topMargin=10 * mm,
+        bottomMargin=11 * mm,
     )
     styles = getSampleStyleSheet()
-    kicker_style = ParagraphStyle("OResKick", parent=styles["Normal"], textColor=MAROON, fontSize=8.5, fontName="Helvetica-Bold", spaceAfter=1)
-    title_style = ParagraphStyle("OResTit", parent=styles["Heading1"], textColor=NAVY, fontSize=15, spaceAfter=2, leading=18)
-    sub_style = ParagraphStyle("OResSub", parent=styles["Normal"], textColor=SLATE, fontSize=8.5, spaceAfter=2)
-    cell_style = ParagraphStyle("OResCell", parent=styles["Normal"], fontSize=8, leading=10, textColor=SLATE)
-    cell_bold = ParagraphStyle("OResCellB", parent=styles["Normal"], fontSize=8, leading=10, textColor=NAVY, fontName="Helvetica-Bold")
-    cell_center = ParagraphStyle("OResCellC", parent=styles["Normal"], fontSize=8, leading=10, textColor=SLATE, alignment=TA_CENTER)
-    hdr_style = ParagraphStyle("OResHdr", parent=styles["Normal"], fontSize=8, leading=10, textColor=colors.white, fontName="Helvetica-Bold", alignment=TA_CENTER)
+    kicker_style = ParagraphStyle("OResKick", parent=styles["Normal"], textColor=GOLD, fontSize=8.5, fontName="Helvetica-Bold", spaceAfter=1)
+    title_style = ParagraphStyle("OResTit", parent=styles["Heading1"], textColor=colors.white, fontSize=16, spaceAfter=2, leading=19)
+    sub_style = ParagraphStyle("OResSub", parent=styles["Normal"], textColor=colors.HexColor("#E2E8F0"), fontSize=8.5, spaceAfter=1)
+    cell_style = ParagraphStyle("OResCell", parent=styles["Normal"], fontSize=7.5, leading=9.5, textColor=SLATE)
+    cell_bold = ParagraphStyle("OResCellB", parent=styles["Normal"], fontSize=7.5, leading=9.5, textColor=NAVY, fontName="Helvetica-Bold")
+    cell_center = ParagraphStyle("OResCellC", parent=styles["Normal"], fontSize=7.5, leading=9.5, textColor=SLATE, alignment=TA_CENTER)
+    hdr_style = ParagraphStyle("OResHdr", parent=styles["Normal"], fontSize=7.3, leading=9, textColor=colors.white, fontName="Helvetica-Bold", alignment=TA_CENTER)
 
     story = []
-    avail_w = pagesize[0] - 28 * mm
+    avail_w = pagesize[0] - 22 * mm
     resolved_logo = resolve_logo_path(logo_path)
-    seal_img = RLImage(str(DEFAULT_SEAL_PATH), width=25 * mm, height=17 * mm) if DEFAULT_SEAL_PATH.exists() else ""
-    logo_img = RLImage(str(resolved_logo), width=18 * mm, height=18 * mm) if resolved_logo else ""
+    seal_img = RLImage(str(DEFAULT_SEAL_PATH), width=26 * mm, height=18 * mm) if DEFAULT_SEAL_PATH.exists() else ""
+    logo_img = RLImage(str(resolved_logo), width=19 * mm, height=19 * mm) if resolved_logo else ""
 
+    # Official Banner / Poster Top Card
     hdr_center = [
-        Paragraph("DEPARTMENT OF ACADEMIC EXAMINATIONS • CONSOLIDATED RESULT REGISTER", kicker_style),
+        Paragraph("OFFICIAL ACADEMIC EXAMINATION GAZETTE • POSTER RESULT SHEET", kicker_style),
         Paragraph(f"<b>{tuition_name}</b> — {title}", title_style),
         Paragraph(f"{tagline}  |  {subtitle}", sub_style),
     ]
     if logo_img and seal_img:
-        hdr_tbl = Table([[logo_img, hdr_center, seal_img]], colWidths=[22 * mm, avail_w - 52 * mm, 30 * mm])
+        hdr_tbl = Table([[logo_img, hdr_center, seal_img]], colWidths=[23 * mm, avail_w - 55 * mm, 32 * mm])
     elif logo_img:
-        hdr_tbl = Table([[logo_img, hdr_center]], colWidths=[22 * mm, avail_w - 22 * mm])
+        hdr_tbl = Table([[logo_img, hdr_center]], colWidths=[23 * mm, avail_w - 23 * mm])
     else:
         hdr_tbl = Table([[hdr_center]], colWidths=[avail_w])
     hdr_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), NAVY),
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("LINEBELOW", (0, 0), (-1, -1), 1.8, NAVY),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+        ("ALIGN", (0, 0), (0, -1), "CENTER"),
+        ("LINEBELOW", (0, 0), (-1, -1), 3.0, GOLD),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ("LEFTPADDING", (0, 0), (-1, -1), 8),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
     ]))
     story.append(hdr_tbl)
-    story.append(Spacer(1, 5 * mm))
+    story.append(Spacer(1, 3.5 * mm))
 
     total_candidates = len(entries)
     pass_cnt = sum(1 for e in entries if e.get("result_label", "PASS") != "FAIL")
     dist_cnt = sum(1 for e in entries if e.get("result_label") == "DISTINCTION")
     first_cnt = sum(1 for e in entries if e.get("result_label") == "FIRST CLASS")
     pass_pct = round((pass_cnt / total_candidates) * 100, 1) if total_candidates else 0.0
-    top_pct = max((float(e.get("percentage", 0) or 0) for e in entries), default=0.0)
+    top_entry = max(entries, key=lambda e: float(e.get("percentage", 0) or 0), default=None)
+    top_pct = float(top_entry.get("percentage", 0) or 0) if top_entry else 0.0
+    topper_lbl = f"{top_entry.get('student_name', '-')} ({top_pct:.1f}%)" if top_entry else "-"
 
     kpi_rows = [[
         Paragraph(f"<b>Appeared:</b> {total_candidates}", cell_center),
@@ -530,57 +540,134 @@ def generate_overall_result_sheet_pdf(
         Paragraph(f"<b>Distinction:</b> {dist_cnt}", cell_center),
         Paragraph(f"<b>First Class:</b> {first_cnt}", cell_center),
         Paragraph(f"<b>Pass Rate:</b> {pass_pct}%", cell_center),
-        Paragraph(f"<b>Highest %:</b> {top_pct:.2f}%", cell_center),
+        Paragraph(f"<b>Topper:</b> <font color='#0A2463'>{topper_lbl}</font>", cell_center),
     ]]
-    kpi_tbl = Table(kpi_rows, colWidths=[avail_w / 6.0] * 6)
+    kpi_tbl = Table(kpi_rows, colWidths=[avail_w * 0.12, avail_w * 0.12, avail_w * 0.14, avail_w * 0.14, avail_w * 0.14, avail_w * 0.34])
     kpi_tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, -1), LIGHT_BLUE),
-        ("BOX", (0, 0), (-1, -1), 0.8, ROYAL),
-        ("INNERGRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#CBD5E1")),
+        ("BACKGROUND", (0, 0), (-1, -1), GOLD_LIGHT),
+        ("BOX", (0, 0), (-1, -1), 1.0, GOLD),
+        ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
         ("TOPPADDING", (0, 0), (-1, -1), 5),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
     ]))
     story.append(kpi_tbl)
-    story.append(Spacer(1, 5 * mm))
+    story.append(Spacer(1, 3.5 * mm))
 
-    headers = ["Sl.", "Reg. No.", "Student Name", "Class", "Examination", "Subject-Wise Marks", "Total", "%", "Grade", "Rank", "Result Status"]
-    weights = [0.04, 0.08, 0.13, 0.09, 0.11, 0.25, 0.08, 0.06, 0.05, 0.05, 0.06]
-    col_widths = [avail_w * w for w in weights]
+    # Build individual subject columns dynamically
+    resolved_subj_cols: List[dict] = list(subject_columns or [])
+    if not resolved_subj_cols:
+        seen_keys = set()
+        for e in entries:
+            s_map = e.get("subject_marks") or {}
+            for k, v in s_map.items():
+                if k not in seen_keys:
+                    seen_keys.add(k)
+                    lbl = v.get("header") or k if isinstance(v, dict) else str(k)
+                    resolved_subj_cols.append({"key": k, "label": lbl})
 
-    tbl_rows = [[Paragraph(h, hdr_style) for h in headers]]
-    for idx, e in enumerate(entries, start=1):
-        res_lbl = str(e.get("result_label", "PASS"))
-        res_color = "#B91C1C" if res_lbl == "FAIL" else "#15803D"
-        rank_txt = f"#{e['rank']}/{e['total_in_class']}" if e.get("rank") else "-"
-        tbl_rows.append([
-            Paragraph(str(idx), cell_center),
-            Paragraph(f"<b>{e.get('student_code', '-')}</b>", cell_bold),
-            Paragraph(str(e.get("student_name", "-")), cell_bold),
-            Paragraph(str(e.get("class_name", "-")), cell_style),
-            Paragraph(str(e.get("exam_name", "-")), cell_style),
-            Paragraph(str(e.get("subjects_summary", "-")), cell_style),
-            Paragraph(f"<b>{e.get('total_obtained', 0):g}/{e.get('total_max', 0):g}</b>", cell_center),
-            Paragraph(f"{float(e.get('percentage', 0)):.2f}%", cell_center),
-            Paragraph(f"<b>{e.get('grade', '-')}</b>", cell_center),
-            Paragraph(rank_txt, cell_center),
-            Paragraph(f"<font color='{res_color}'><b>{res_lbl}</b></font>", cell_center),
-        ])
+    if resolved_subj_cols:
+        # Cap individual columns cleanly so table always fits landscape A4 legibly
+        n_sub = len(resolved_subj_cols)
+        sl_w = 9 * mm
+        code_w = 21 * mm
+        name_w = 34 * mm
+        cls_w = 20 * mm
+        tot_w = 18 * mm
+        pct_w = 14 * mm
+        grd_w = 11 * mm
+        rnk_w = 13 * mm
+        res_w = 22 * mm
+        fixed_w = sl_w + code_w + name_w + cls_w + tot_w + pct_w + grd_w + rnk_w + res_w
+        rem_w = max(avail_w - fixed_w, 40 * mm)
+        sub_col_w = rem_w / max(1, n_sub)
+
+        headers = (
+            ["Sl.", "Reg. No.", "Student Name", "Class"]
+            + [c["label"] for c in resolved_subj_cols]
+            + ["Total", "%", "Grd", "Rank", "Result"]
+        )
+        col_widths = [sl_w, code_w, name_w, cls_w] + [sub_col_w] * n_sub + [tot_w, pct_w, grd_w, rnk_w, res_w]
+
+        tbl_rows = [[Paragraph(str(h), hdr_style) for h in headers]]
+        for idx, e in enumerate(entries, start=1):
+            res_lbl = str(e.get("result_label", "PASS"))
+            res_color = "#B91C1C" if res_lbl == "FAIL" else "#15803D"
+            rank_txt = f"#{e['rank']}" if e.get("rank") else "-"
+            s_map = e.get("subject_marks") or {}
+            subj_cells = []
+            for sc in resolved_subj_cols:
+                val = s_map.get(sc["key"])
+                if isinstance(val, dict):
+                    obt_v = val.get("obtained")
+                    mx_v = val.get("max")
+                    failed_sub = val.get("fail", False)
+                    txt = f"{obt_v:g}/{mx_v:g}" if (obt_v is not None and mx_v) else (str(obt_v) if obt_v is not None else "-")
+                    if failed_sub:
+                        subj_cells.append(Paragraph(f"<font color='#B91C1C'><b>{txt}</b></font>", cell_center))
+                    else:
+                        subj_cells.append(Paragraph(f"<b>{txt}</b>", cell_center))
+                elif val is not None:
+                    subj_cells.append(Paragraph(f"<b>{val}</b>", cell_center))
+                else:
+                    subj_cells.append(Paragraph("-", cell_center))
+
+            row_cells = (
+                [
+                    Paragraph(str(idx), cell_center),
+                    Paragraph(f"<b>{e.get('student_code', '-')}</b>", cell_bold),
+                    Paragraph(str(e.get("student_name", "-")), cell_bold),
+                    Paragraph(str(e.get("class_name", "-")), cell_style),
+                ]
+                + subj_cells
+                + [
+                    Paragraph(f"<b>{e.get('total_obtained', 0):g}/{e.get('total_max', 0):g}</b>", cell_center),
+                    Paragraph(f"<b>{float(e.get('percentage', 0)):.1f}%</b>", cell_center),
+                    Paragraph(f"<b>{e.get('grade', '-')}</b>", cell_center),
+                    Paragraph(rank_txt, cell_center),
+                    Paragraph(f"<font color='{res_color}'><b>{res_lbl}</b></font>", cell_center),
+                ]
+            )
+            tbl_rows.append(row_cells)
+    else:
+        headers = ["Sl.", "Reg. No.", "Student Name", "Class", "Examination", "Subject-Wise Marks", "Total", "%", "Grade", "Rank", "Result Status"]
+        weights = [0.04, 0.08, 0.13, 0.09, 0.11, 0.25, 0.08, 0.06, 0.05, 0.05, 0.06]
+        col_widths = [avail_w * w for w in weights]
+        tbl_rows = [[Paragraph(h, hdr_style) for h in headers]]
+        for idx, e in enumerate(entries, start=1):
+            res_lbl = str(e.get("result_label", "PASS"))
+            res_color = "#B91C1C" if res_lbl == "FAIL" else "#15803D"
+            rank_txt = f"#{e['rank']}/{e['total_in_class']}" if e.get("rank") else "-"
+            tbl_rows.append([
+                Paragraph(str(idx), cell_center),
+                Paragraph(f"<b>{e.get('student_code', '-')}</b>", cell_bold),
+                Paragraph(str(e.get("student_name", "-")), cell_bold),
+                Paragraph(str(e.get("class_name", "-")), cell_style),
+                Paragraph(str(e.get("exam_name", "-")), cell_style),
+                Paragraph(str(e.get("subjects_summary", "-")), cell_style),
+                Paragraph(f"<b>{e.get('total_obtained', 0):g}/{e.get('total_max', 0):g}</b>", cell_center),
+                Paragraph(f"{float(e.get('percentage', 0)):.2f}%", cell_center),
+                Paragraph(f"<b>{e.get('grade', '-')}</b>", cell_center),
+                Paragraph(rank_txt, cell_center),
+                Paragraph(f"<font color='{res_color}'><b>{res_lbl}</b></font>", cell_center),
+            ])
+
     if len(tbl_rows) == 1:
         tbl_rows.append([Paragraph("No student examination results available for selected filter.", cell_style)] + [Paragraph("", cell_style)] * (len(headers) - 1))
 
     res_tbl = Table(tbl_rows, colWidths=col_widths, repeatRows=1)
     res_tbl.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("LINEBELOW", (0, 0), (-1, 0), 1.8, GOLD),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, LIGHT_BLUE]),
-        ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-        ("LEFTPADDING", (0, 0), (-1, -1), 4),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("GRID", (0, 0), (-1, -1), 0.55, colors.HexColor("#94A3B8")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 3),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 3),
     ]))
     story.append(res_tbl)
-    story.append(Spacer(1, 7 * mm))
+    story.append(Spacer(1, 5 * mm))
     story.append(
         _build_digital_sig_flowable(
             styles,
@@ -922,6 +1009,125 @@ def generate_salary_slip_pdf(
     return buf.getvalue()
 
 
+def _draw_shape_token(d: Drawing, shape: str, cx: float, cy: float, r: float, fill_hex: str = "#2563EB") -> None:
+    fill = colors.HexColor(fill_hex)
+    st = shape.lower()
+    if st in {"circle", "ball", "dot", "apple"}:
+        d.add(Circle(cx, cy, r, fillColor=fill, strokeColor=NAVY, strokeWidth=0.8))
+    elif st in {"square", "box", "block"}:
+        d.add(Rect(cx - r, cy - r, r * 2, r * 2, fillColor=fill, strokeColor=NAVY, strokeWidth=0.8))
+    elif st in {"rectangle", "rect"}:
+        d.add(Rect(cx - r * 1.4, cy - r * 0.85, r * 2.8, r * 1.7, fillColor=fill, strokeColor=NAVY, strokeWidth=0.8))
+    elif st in {"triangle", "cone"}:
+        d.add(Polygon([cx - r, cy - r * 0.85, cx + r, cy - r * 0.85, cx, cy + r], fillColor=fill, strokeColor=NAVY, strokeWidth=0.8))
+    else:  # star
+        pts = []
+        for k in range(10):
+            ang = math.radians(90 + k * 36)
+            rad = r if k % 2 == 0 else r * 0.44
+            pts.extend([cx + rad * math.cos(ang), cy + rad * math.sin(ang)])
+        d.add(Polygon(pts, fillColor=GOLD, strokeColor=NAVY, strokeWidth=0.7))
+
+
+def _build_question_diagram_drawing(spec: Optional[dict]) -> Optional[Drawing]:
+    if not isinstance(spec, dict) or not spec.get("kind"):
+        return None
+    kind = str(spec.get("kind", "")).lower()
+    w, h = 240, 68
+    d = Drawing(w, h)
+    d.add(Rect(1, 1, w - 2, h - 2, fillColor=colors.HexColor("#F8FAFC"), strokeColor=colors.HexColor("#CBD5E1"), strokeWidth=0.6))
+
+    if kind == "count_shapes":
+        shape = str(spec.get("shape", "star"))
+        left_n = max(1, min(8, int(spec.get("left_count", 3) or 3)))
+        right_n = max(0, min(8, int(spec.get("right_count", 0) or 0)))
+        op = str(spec.get("operator", "+" if right_n else "none")).strip()
+        color_hex = str(spec.get("color", "#2563EB"))
+        x = 16
+        for i in range(left_n):
+            row_y = 46 if (i < 4 and left_n > 4) else (22 if left_n > 4 else 34)
+            col_i = i % 4 if left_n > 4 else i
+            _draw_shape_token(d, shape, 16 + col_i * 22, row_y, 7.5, color_hex)
+            x = max(x, 16 + col_i * 22 + 18)
+        if right_n > 0 and op != "none":
+            d.add(String(x + 4, 30, op, fontName="Helvetica-Bold", fontSize=14, fillColor=NAVY))
+            x += 22
+            for j in range(right_n):
+                row_y = 46 if (j < 4 and right_n > 4) else (22 if right_n > 4 else 34)
+                col_j = j % 4 if right_n > 4 else j
+                _draw_shape_token(d, shape, x + col_j * 22, row_y, 7.5, "#16A34A")
+        return d
+
+    if kind == "identify_shapes":
+        shapes = spec.get("shapes") or ["circle", "triangle", "square", "rectangle"]
+        palette = ["#2563EB", "#EA580C", "#16A34A", "#9333EA"]
+        for i, sh in enumerate(shapes[:4]):
+            cx = 32 + i * 56
+            _draw_shape_token(d, str(sh), cx, 39, 11, palette[i % len(palette)])
+            d.add(String(cx - 4, 10, f"({chr(65 + i)})", fontName="Helvetica-Bold", fontSize=8.5, fillColor=NAVY))
+        return d
+
+    if kind == "clock":
+        hour = int(spec.get("hour", 3) or 3) % 12
+        minute = int(spec.get("minute", 0) or 0) % 60
+        cx, cy, rad = 46, 34, 26
+        d.add(Circle(cx, cy, rad, fillColor=colors.white, strokeColor=NAVY, strokeWidth=1.4))
+        for num in range(1, 13):
+            ang = math.radians(90 - num * 30)
+            tx = cx + (rad - 6) * math.cos(ang)
+            ty = cy + (rad - 6) * math.sin(ang) - 2.5
+            d.add(String(tx - (3 if num >= 10 else 1.5), ty, str(num), fontName="Helvetica-Bold", fontSize=6.5, fillColor=SLATE))
+        min_ang = math.radians(90 - minute * 6)
+        hr_ang = math.radians(90 - (hour + minute / 60.0) * 30)
+        d.add(Line(cx, cy, cx + 17 * math.cos(min_ang), cy + 17 * math.sin(min_ang), strokeColor=ROYAL, strokeWidth=1.4))
+        d.add(Line(cx, cy, cx + 11 * math.cos(hr_ang), cy + 11 * math.sin(hr_ang), strokeColor=MAROON, strokeWidth=2.0))
+        d.add(Circle(cx, cy, 2, fillColor=NAVY))
+        d.add(String(92, 32, "Read the Clock Hands -> Time: _____ : _____", fontName="Helvetica-Bold", fontSize=9, fillColor=NAVY))
+        return d
+
+    if kind == "number_line":
+        start = int(spec.get("start", 0) or 0)
+        end = int(spec.get("end", 10) or 10)
+        span = max(2, end - start)
+        x0, x1, ly = 18, 222, 24
+        d.add(Line(x0, ly, x1, ly, strokeColor=NAVY, strokeWidth=1.2))
+        step = (x1 - x0) / span
+        for i in range(span + 1):
+            tx = x0 + i * step
+            d.add(Line(tx, ly - 4, tx, ly + 4, strokeColor=NAVY, strokeWidth=1.0))
+            d.add(String(tx - 2.5, ly - 13, str(start + i), fontName="Helvetica-Bold", fontSize=7, fillColor=SLATE))
+        jf = int(spec.get("jump_from", start) or start) - start
+        jt = int(spec.get("jump_to", min(end, start + 3)) or start + 3) - start
+        jx1 = x0 + jf * step
+        jx2 = x0 + jt * step
+        mid_x = (jx1 + jx2) / 2.0
+        d.add(Line(jx1, ly + 4, mid_x, ly + 26, strokeColor=MAROON, strokeWidth=1.3))
+        d.add(Line(mid_x, ly + 26, jx2, ly + 4, strokeColor=MAROON, strokeWidth=1.3))
+        return d
+
+    if kind == "fractions":
+        total_p = max(2, min(8, int(spec.get("total_parts", 4) or 4)))
+        shaded_p = max(1, min(total_p, int(spec.get("shaded_parts", 2) or 2)))
+        bx, by, bw, bh = 24, 22, 160, 26
+        pw = bw / total_p
+        for i in range(total_p):
+            fill = colors.HexColor("#93C5FD") if i < shaded_p else colors.white
+            d.add(Rect(bx + i * pw, by, pw, bh, fillColor=fill, strokeColor=NAVY, strokeWidth=1.0))
+        d.add(String(196, 31, f"= ____ / {total_p}", fontName="Helvetica-Bold", fontSize=9, fillColor=NAVY))
+        return d
+
+    if kind == "geometry":
+        labels = spec.get("labels") or ["Height = 3 cm", "Base = 4 cm", "Hypotenuse = ?"]
+        d.add(Polygon([28, 14, 108, 14, 28, 54], fillColor=colors.HexColor("#EFF6FF"), strokeColor=NAVY, strokeWidth=1.3))
+        d.add(Rect(28, 14, 7, 7, fillColor=None, strokeColor=NAVY, strokeWidth=0.8))
+        d.add(String(118, 44, str(labels[0] if len(labels) > 0 else ""), fontName="Helvetica-Bold", fontSize=8, fillColor=NAVY))
+        d.add(String(118, 30, str(labels[1] if len(labels) > 1 else ""), fontName="Helvetica-Bold", fontSize=8, fillColor=SLATE))
+        d.add(String(118, 16, str(labels[2] if len(labels) > 2 else ""), fontName="Helvetica-Bold", fontSize=8, fillColor=MAROON))
+        return d
+
+    return None
+
+
 def generate_question_paper_pdf(
     *,
     tuition_name: str,
@@ -1173,6 +1379,10 @@ def generate_question_paper_pdf(
             ])
 
         cell_flowables = [Paragraph(xmlutils.escape(q["question_text"]), q_cell_style)]
+        diag_drawing = _build_question_diagram_drawing(q.get("diagram_spec"))
+        if diag_drawing is not None:
+            cell_flowables.append(Spacer(1, 1.5 * mm))
+            cell_flowables.append(diag_drawing)
         if q.get("options"):
             for opt in q["options"]:
                 cell_flowables.append(

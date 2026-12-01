@@ -86,6 +86,7 @@ from app.services.excel_generator import generate_excel_report
 from app.services.helpers import (
     build_certificate_pdf_bytes,
     build_circular_pdf_bytes,
+    build_overall_marksheet_payload,
     compute_class_rank,
     compute_grade,
     dispatch_official_circular_notifications,
@@ -2514,78 +2515,43 @@ def generate_report(
         ]
 
     elif rt == "overall_student_results":
-        title = "Standard Overall Student Result Ledger"
-        q = db.query(Mark).join(Student).filter(Mark.status == "PUBLISHED")
-        if class_id:
-            q = q.filter(Student.class_id == class_id)
-        if student_id:
-            q = q.filter(Mark.student_id == student_id)
-        if examination_id:
-            q = q.filter(Mark.examination_id == examination_id)
-        marks = q.order_by(Mark.examination_id.desc(), Student.class_id.asc(), Student.student_code.asc()).all()
-        grouped = {}
-        for m in marks:
-            key = (m.examination_id, m.student_id)
-            if key not in grouped:
-                grouped[key] = {
-                    "exam_id": m.examination_id,
-                    "exam_name": m.examination.name if m.examination else "",
-                    "student": m.student,
-                    "obtained": 0.0,
-                    "max": 0.0,
-                    "any_fail": False,
-                    "subjects": [],
-                }
-            obt = float(m.marks_obtained)
-            mx = float(m.max_marks)
-            grouped[key]["obtained"] += obt
-            grouped[key]["max"] += mx
-            if obt < round(mx * 0.35, 2):
-                grouped[key]["any_fail"] = True
-            grouped[key]["subjects"].append(f"{m.subject.code if m.subject else ''}: {obt:g}/{mx:g}")
-
-        entries = []
-        headers = ["Student ID", "Student Name", "Class", "Examination", "Subjects", "Obtained", "Max", "%", "Grade", "Rank", "Result"]
-        for (_, _), g in grouped.items():
-            st = g["student"]
-            pct = round((g["obtained"] / g["max"]) * 100, 2) if g["max"] else 0.0
-            grade, _ = compute_grade(pct, settings.grading_rules)
-            rank, tot_in_cls = compute_class_rank(db, g["exam_id"], st.class_id, st.id)
-            res_lbl = result_division(pct, g["any_fail"])
-            subj_str = ", ".join(g["subjects"])
-            entries.append({
-                "student_code": st.student_code,
-                "student_name": st.student_name,
-                "class_name": f"{st.school_class.name if st.school_class else ''} ({st.section})",
-                "exam_name": g["exam_name"],
-                "subjects_summary": subj_str,
-                "total_obtained": g["obtained"],
-                "total_max": g["max"],
-                "percentage": pct,
-                "grade": grade,
-                "rank": rank,
-                "total_in_class": tot_in_cls,
-                "result_label": res_lbl,
-            })
+        title = "Standard Overall Student Result Banner"
+        payload_data = build_overall_marksheet_payload(
+            db,
+            examination_id=examination_id,
+            class_id=class_id,
+            student_id=student_id,
+            include_pending=False,
+        )
+        entries = payload_data["rows"]
+        subject_cols = payload_data["subject_columns"]
+        headers = ["Student ID", "Student Name", "Class", "Examination"] + [sc["label"] for sc in subject_cols] + ["Obtained", "Max", "%", "Grade", "Rank", "Result"]
+        for e in entries:
+            s_map = e.get("subject_marks") or {}
+            sub_vals = [
+                f"{s_map[sc['key']]['obtained']:g}/{s_map[sc['key']]['max']:g}" if sc["key"] in s_map else "-"
+                for sc in subject_cols
+            ]
             rows.append([
-                st.student_code,
-                st.student_name,
-                f"{st.school_class.name if st.school_class else ''} ({st.section})",
-                g["exam_name"],
-                subj_str,
-                g["obtained"],
-                g["max"],
-                f"{pct}%",
-                grade,
-                f"#{rank}/{tot_in_cls}" if rank else "-",
-                res_lbl,
+                e["student_code"],
+                e["student_name"],
+                e["class_name"],
+                e["exam_name"],
+                *sub_vals,
+                e["total_obtained"],
+                e["total_max"],
+                f"{e['percentage']}%",
+                e["grade"],
+                f"#{e['rank']}/{e['total_in_class']}" if e.get("rank") else "-",
+                e["result_label"],
             ])
 
         if format != "xlsx":
             pdf_bytes = generate_overall_result_sheet_pdf(
-                title="OVERALL STUDENT EXAMINATION RESULT LEDGER",
+                title="OVERALL STUDENT EXAMINATION RESULT BANNER",
                 subtitle=subtitle,
                 entries=entries,
+                subject_columns=subject_cols,
                 logo_path=settings.logo_path,
                 tuition_name=settings.tuition_name,
                 tagline=settings.tagline,
@@ -2986,6 +2952,7 @@ def admin_list_question_papers(db: Session = Depends(get_db)):
                     "question_text": q.question_text,
                     "marks": float(q.marks),
                     "match_pairs": q.match_pairs or [],
+                    "diagram_spec": q.diagram_spec,
                     "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
                 }
                 for q in qp.questions
@@ -3313,6 +3280,7 @@ def admin_download_confidential_question_paper_pdf(
                 "question_text": q.question_text,
                 "marks": float(q.marks),
                 "match_pairs": q.match_pairs,
+                "diagram_spec": q.diagram_spec,
                 "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
             }
             for q in qp.questions

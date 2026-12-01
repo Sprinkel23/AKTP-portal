@@ -1179,6 +1179,46 @@ def run_verification():
         assert client.delete(f"/api/admin/partners/{prt_id}?hard_delete=true", headers=auth_header(admin_auth["access_token"])).status_code == 200
         assert client.delete(f"/api/admin/records/question_paper/{qz_id}", headers=auth_header(admin_auth["access_token"])).status_code == 200
 
+        # 1st/2nd Std Visual Diagram QP + High-Level Gemini prompt + One-Link Banner Overall Marksheet
+        diag_draft = client.post(
+            "/api/teacher/question-papers/ai-generate",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "class_id": class1["id"],
+                "subject_id": target_es["subject_id"],
+                "topic": "Shapes, Clock & Counting",
+                "difficulty_level": "PRIMARY_VISUAL",
+                "chat_prompt": "Include visual diagrams for 1st standard children.",
+                "mcq_count": 2,
+                "fill_blank_count": 1,
+                "one_mark_count": 2,
+            },
+        )
+        assert diag_draft.status_code == 200, diag_draft.text
+        diag_qs = diag_draft.json()["questions"]
+        assert any(q.get("diagram_spec") for q in diag_qs), "Expected visual diagram_spec for Class 1 QP"
+        diag_qp = client.post(
+            "/api/teacher/question-papers",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "title": "Class 1 Visual Diagram Assessment",
+                "class_id": class1["id"],
+                "subject_id": target_es["subject_id"],
+                "duration_minutes": 30,
+                "total_marks": sum(q["marks"] for q in diag_qs),
+                "questions": diag_qs,
+            },
+        )
+        assert diag_qp.status_code == 200, diag_qp.text
+        diag_qp_id = diag_qp.json()["id"]
+        assert client.get(f"/api/teacher/question-papers/{diag_qp_id}/pdf", headers=auth_header(teacher_auth["access_token"])).content.startswith(b"%PDF")
+        assert client.delete(f"/api/admin/records/question_paper/{diag_qp_id}", headers=auth_header(admin_auth["access_token"])).status_code == 200
+
+        ms_pub = client.get("/api/public/overall-marksheet?include_pending=true")
+        assert ms_pub.status_code == 200 and len(ms_pub.json().get("subject_columns", [])) >= 1
+        assert ms_pub.json()["rows"][0].get("subject_marks") is not None
+        assert client.get("/api/public/overall-marksheet/pdf?include_pending=true").content.startswith(b"%PDF")
+
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")
 
 

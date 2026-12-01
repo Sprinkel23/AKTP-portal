@@ -24,6 +24,7 @@ import {
 import PortalLayout from "../components/PortalLayout";
 import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
 import WhatsAppChatBox from "../components/WhatsAppChatBox";
+import QuestionDiagram from "../components/QuestionDiagram";
 import api, { downloadAuthorizedFile, openAuthorizedPdf } from "../api/client";
 
 const QUESTION_TYPES = [
@@ -109,6 +110,8 @@ export default function TeacherPortal() {
   const [autoTopic, setAutoTopic] = useState("");
   const [autoChapters, setAutoChapters] = useState("");
   const [autoSyllabus, setAutoSyllabus] = useState("");
+  const [autoDifficulty, setAutoDifficulty] = useState("HIGH_LEVEL");
+  const [autoChatPrompt, setAutoChatPrompt] = useState("");
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiGenMode, setAiGenMode] = useState("");
   const [savingQp, setSavingQp] = useState(false);
@@ -337,6 +340,8 @@ export default function TeacherPortal() {
         duration_minutes: Number(qpForm.duration_minutes) || 60,
         total_marks: blueprintTotalMarks,
         watermark_text: qpForm.watermark_text || null,
+        difficulty_level: autoDifficulty,
+        chat_prompt: autoChatPrompt.trim() || null,
         mcq_count: Number(qpBlueprint.mcq_count || 0),
         fill_blank_count: Number(qpBlueprint.fill_blank_count || 0),
         match_count: Number(qpBlueprint.match_count || 0),
@@ -361,6 +366,7 @@ export default function TeacherPortal() {
           marks: Number(q.marks) || 1,
           correct_answer: q.correct_answer || "",
           explanation: q.explanation || "",
+          diagram_spec: q.diagram_spec || null,
           match_pairs: (q.match_pairs || []).length ? q.match_pairs : [{ left: "", right: "" }],
           options: (q.options || []).length
             ? q.options
@@ -1786,20 +1792,37 @@ export default function TeacherPortal() {
                   </span>
                 )}
               </div>
-              <div className="grid sm:grid-cols-2 gap-2.5">
-                <input
-                  placeholder="Topic (e.g. Quadratic Equations, Newton's Laws)"
-                  value={autoTopic}
-                  onChange={(e) => setAutoTopic(e.target.value)}
-                  className="rounded-lg border px-3 py-2 bg-white"
-                />
-                <input
-                  placeholder="Chapters (e.g. Chapter 4 & Chapter 5)"
-                  value={autoChapters}
-                  onChange={(e) => setAutoChapters(e.target.value)}
-                  className="rounded-lg border px-3 py-2 bg-white"
-                />
-              </div>
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  <input
+                    placeholder="Topic (e.g. Shapes & Counting, Quadratic Equations)"
+                    value={autoTopic}
+                    onChange={(e) => setAutoTopic(e.target.value)}
+                    className="rounded-lg border px-3 py-2 bg-white"
+                  />
+                  <input
+                    placeholder="Chapters (e.g. Chapter 1 & Chapter 2)"
+                    value={autoChapters}
+                    onChange={(e) => setAutoChapters(e.target.value)}
+                    className="rounded-lg border px-3 py-2 bg-white"
+                  />
+                </div>
+                <div className="grid sm:grid-cols-2 gap-2.5">
+                  <select
+                    value={autoDifficulty}
+                    onChange={(e) => setAutoDifficulty(e.target.value)}
+                    className="rounded-lg border px-3 py-2 bg-white font-semibold text-navy-900"
+                  >
+                    <option value="HIGH_LEVEL">High-Level Board / HOTS / Olympiad Paper</option>
+                    <option value="PRIMARY_VISUAL">1st / 2nd Std Visual Diagram &amp; Activity Paper</option>
+                    <option value="STANDARD">Standard Curriculum Paper</option>
+                  </select>
+                  <input
+                    placeholder="Chat Instruction to Gemini AI (e.g. Include clock & shape counting diagrams for Class 1)"
+                    value={autoChatPrompt}
+                    onChange={(e) => setAutoChatPrompt(e.target.value)}
+                    className="rounded-lg border px-3 py-2 bg-white"
+                  />
+                </div>
               <textarea
                 rows={2}
                 placeholder="Paste Syllabus Copy / Key Subtopics (AI generates exact counts selected below with matching marks)..."
@@ -1994,6 +2017,38 @@ export default function TeacherPortal() {
                       </button>
                     </div>
                   )}
+
+                  {/* Diagram Picker & Preview (for 1st/2nd Std & Geometry) */}
+                  <div className="flex flex-wrap items-center gap-2 bg-white rounded-lg border px-3 py-2">
+                    <span className="text-[11px] font-bold text-navy-900">Visual Diagram (1st/2nd Std &amp; Geometry):</span>
+                    <select
+                      value={q.diagram_spec?.kind || ""}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const presets = {
+                          count_shapes: { kind: "count_shapes", shape: "star", left_count: 4, right_count: 3, operator: "+" },
+                          identify_shapes: { kind: "identify_shapes", shapes: ["circle", "triangle", "square", "rectangle"] },
+                          clock: { kind: "clock", hour: 3, minute: 0 },
+                          number_line: { kind: "number_line", start: 0, end: 10, jump_from: 2, jump_to: 7 },
+                          fractions: { kind: "fractions", total_parts: 4, shaded_parts: 3 },
+                          geometry: { kind: "geometry", shape: "right_triangle", labels: ["Height = 3 cm", "Base = 4 cm", "Hypotenuse = ?"] },
+                        };
+                        const next = [...qpForm.questions];
+                        next[qIdx].diagram_spec = val ? presets[val] : null;
+                        setQpForm({ ...qpForm, questions: next });
+                      }}
+                      className="rounded border px-2 py-1 text-xs bg-slate-50"
+                    >
+                      <option value="">No Diagram (Text Only)</option>
+                      <option value="count_shapes">Picture Counting &amp; Addition (Stars/Shapes)</option>
+                      <option value="identify_shapes">Identify Shapes (Circle / Triangle / Square)</option>
+                      <option value="clock">Analog Clock Time Reading</option>
+                      <option value="number_line">Number Line Jump Diagram</option>
+                      <option value="fractions">Shaded Fraction Strip Diagram</option>
+                      <option value="geometry">Geometry Triangle / Measurement Diagram</option>
+                    </select>
+                  </div>
+                  <QuestionDiagram spec={q.diagram_spec} />
 
                   {/* Manual Answer Scheme & Valuation Points per Question */}
                   <div className="pt-2 border-t border-slate-200 grid sm:grid-cols-2 gap-2">

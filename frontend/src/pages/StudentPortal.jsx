@@ -12,6 +12,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import PortalLayout from "../components/PortalLayout";
+import QuestionDiagram from "../components/QuestionDiagram";
 import MarksCardModal from "../components/MarksCardModal";
 import api, { downloadAuthorizedFile, openAssetViewer, openAuthorizedPdf, resolveAssetUrl } from "../api/client";
 
@@ -309,6 +310,7 @@ export default function StudentPortal() {
                       <span>{q.marks} Marks</span>
                     </div>
                     <div className="font-semibold text-navy-900 text-base">{q.question_text}</div>
+                    <QuestionDiagram spec={q.diagram_spec} />
 
                     {q.question_type === "MCQ" ? (
                       <div className="space-y-2">

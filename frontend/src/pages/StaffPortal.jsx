@@ -725,18 +725,46 @@ export default function StaffPortal() {
                 <h3 className="font-bold text-[#081B4B] text-lg">Prepared Result Sheets & Student Marks Dispatch</h3>
                 <p className="text-xs text-slate-500">Download full Result Sheet PDF or send individual Marks Card PDF links via WhatsApp &amp; SMS.</p>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  const qs = new URLSearchParams({ include_pending: String(resFilter.include_pending) });
-                  if (resFilter.class_id) qs.set("class_id", resFilter.class_id);
-                  if (resFilter.examination_id) qs.set("examination_id", resFilter.examination_id);
-                  downloadAuthorizedFile(`/api/staff/results-pdf?${qs.toString()}`, "AK_Staff_Result_Sheet.pdf");
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#081B4B] text-white text-xs font-bold"
-              >
-                <Download className="w-4 h-4" /> Download Result Sheet PDF
-              </button>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const qs = new URLSearchParams({ include_pending: String(resFilter.include_pending) });
+                    if (resFilter.class_id) qs.set("class_id", resFilter.class_id);
+                    if (resFilter.examination_id) qs.set("examination_id", resFilter.examination_id);
+                    downloadAuthorizedFile(`/api/staff/results-pdf?${qs.toString()}`, "AK_Staff_Result_Sheet.pdf");
+                  }}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#081B4B] text-white text-xs font-bold"
+                >
+                  <Download className="w-4 h-4" /> Download Banner / Poster PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const qs = new URLSearchParams({ include_pending: String(resFilter.include_pending) });
+                    if (resFilter.class_id) qs.set("class_id", resFilter.class_id);
+                    if (resFilter.examination_id) qs.set("examination_id", resFilter.examination_id);
+                    const url = `${window.location.origin}/api/public/overall-marksheet/pdf?${qs.toString()}`;
+                    navigator.clipboard?.writeText(url);
+                    notify(`One-Click Overall Mark Sheet PDF link copied: ${url}`);
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold"
+                >
+                  Copy One-Click PDF Link
+                </button>
+                <a
+                  href={`/overall-marksheet?${new URLSearchParams({
+                    ...(resFilter.class_id ? { class_id: resFilter.class_id } : {}),
+                    ...(resFilter.examination_id ? { examination_id: resFilter.examination_id } : {}),
+                    include_pending: String(resFilter.include_pending),
+                  }).toString()}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C9A227] text-[#081B4B] text-xs font-bold"
+                >
+                  Open Poster Link ↗
+                </a>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-xs">

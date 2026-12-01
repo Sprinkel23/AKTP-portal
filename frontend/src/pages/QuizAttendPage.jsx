@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { Award, CheckCircle2, Clock, FileCheck2, Lock, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import api from "../api/client";
 import { useAuth } from "../context/AuthContext";
+import QuestionDiagram from "../components/QuestionDiagram";
 
 export default function QuizAttendPage() {
   const { shareCode } = useParams();
@@ -256,6 +257,7 @@ export default function QuizAttendPage() {
                   </div>
                   <span className="text-[11px] font-bold text-slate-500 whitespace-nowrap">[{q.marks} Marks]</span>
                 </div>
+                <QuestionDiagram spec={q.diagram_spec} />
 
                 {q.question_type === "MCQ" && (
                   <div className="grid sm:grid-cols-2 gap-2">

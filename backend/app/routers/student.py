@@ -531,6 +531,7 @@ def start_online_test(paper_id: int, current_user: User = Depends(require_roles(
                 "marks": float(q.marks),
                 "match_pairs": [{"left": p.get("left", "")} for p in q.match_pairs] if q.match_pairs else None,
                 "match_choices": [p.get("right", "") for p in q.match_pairs] if q.match_pairs else None,
+                "diagram_spec": q.diagram_spec,
                 "options": [
                     {
                         "id": opt.id,

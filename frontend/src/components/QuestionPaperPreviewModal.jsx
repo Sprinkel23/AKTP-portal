@@ -1,5 +1,6 @@
 import React from "react";
 import { Copy, Download, X } from "lucide-react";
+import QuestionDiagram from "./QuestionDiagram";
 
 const TYPE_LABELS = {
   MCQ: "Section A — Multiple Choice Questions",
@@ -153,6 +154,7 @@ export default function QuestionPaperPreviewModal({ paper, onClose, onDownloadPd
                       </td>
                       <td className="border border-slate-800 p-2 space-y-1.5 align-top leading-relaxed">
                         <div className="text-[13px]">{q.question_text}</div>
+                        <QuestionDiagram spec={q.diagram_spec} />
                         {(q.options || []).length > 0 && (
                           <div className="pl-3 space-y-0.5 text-slate-700">
                             {q.options.map((o) => (

@@ -31,6 +31,7 @@ from app.schemas import (
 )
 from app.security import create_signed_payload, log_audit, require_roles
 from app.services.helpers import (
+    build_overall_marksheet_payload,
     compute_class_rank,
     compute_grade,
     get_or_create_settings,
@@ -439,71 +440,20 @@ def staff_results_summary(
     include_pending: bool = True,
     db: Session = Depends(get_db),
 ):
-    settings = get_or_create_settings(db)
-    q = db.query(Mark).join(Student)
-    if not include_pending:
-        q = q.filter(Mark.status == "PUBLISHED")
-    if class_id:
-        q = q.filter(Student.class_id == class_id)
+    payload = build_overall_marksheet_payload(
+        db,
+        examination_id=examination_id,
+        class_id=class_id,
+        include_pending=include_pending,
+    )
+    qs = []
     if examination_id:
-        q = q.filter(Mark.examination_id == examination_id)
-    marks = q.order_by(Mark.examination_id.desc(), Student.class_id.asc(), Student.student_code.asc()).all()
-
-    grouped = {}
-    for m in marks:
-        key = (m.examination_id, m.student_id)
-        if key not in grouped:
-            grouped[key] = {
-                "examination_id": m.examination_id,
-                "exam_name": m.examination.name if m.examination else "",
-                "exam_status": m.examination.status if m.examination else "",
-                "student": m.student,
-                "obtained": 0.0,
-                "max": 0.0,
-                "any_fail": False,
-                "subjects": [],
-                "statuses": set(),
-            }
-        obt = float(m.marks_obtained)
-        mx = float(m.max_marks)
-        grouped[key]["obtained"] += obt
-        grouped[key]["max"] += mx
-        if obt < round(mx * 0.35, 2):
-            grouped[key]["any_fail"] = True
-        grouped[key]["statuses"].add(m.status)
-        grouped[key]["subjects"].append(f"{m.subject.code if m.subject else ''}: {obt:g}/{mx:g}")
-
-    rows = []
-    for (_, _), g in grouped.items():
-        st = g["student"]
-        pct = round((g["obtained"] / g["max"]) * 100, 2) if g["max"] else 0.0
-        grade, _ = compute_grade(pct, settings.grading_rules)
-        rank, tot_in_cls = compute_class_rank(db, g["examination_id"], st.class_id, st.id)
-        res_lbl = result_division(pct, g["any_fail"])
-        pdf_tok = create_signed_payload({"sid": st.id, "eid": g["examination_id"]}, expire_minutes=60 * 24 * 30)
-        marksheet_url = f"https://aktp-backend-production.up.railway.app/api/public/marksheet/pdf?token={pdf_tok}"
-        rows.append({
-            "examination_id": g["examination_id"],
-            "exam_name": g["exam_name"],
-            "student_id": st.id,
-            "student_code": st.student_code,
-            "student_name": st.student_name,
-            "class_name": f"{st.school_class.name if st.school_class else ''} ({st.section})",
-            "student_phone": st.student_phone,
-            "parent_phone": st.parent_phone,
-            "subjects_summary": ", ".join(g["subjects"]),
-            "total_obtained": round(g["obtained"], 2),
-            "total_max": round(g["max"], 2),
-            "percentage": pct,
-            "grade": grade,
-            "rank": rank,
-            "total_in_class": tot_in_cls,
-            "result_label": res_lbl,
-            "mark_statuses": sorted(list(g["statuses"])),
-            "is_published": "PUBLISHED" in g["statuses"],
-            "marksheet_pdf_url": marksheet_url,
-        })
-    return {"rows": rows}
+        qs.append(f"examination_id={examination_id}")
+    if class_id:
+        qs.append(f"class_id={class_id}")
+    qs.append(f"include_pending={'true' if include_pending else 'false'}")
+    payload["overall_pdf_link"] = f"/api/public/overall-marksheet/pdf?{'&'.join(qs)}"
+    return payload
 
 
 @router.get("/results-pdf")
@@ -517,9 +467,10 @@ def staff_download_results_sheet_pdf(
     settings = get_or_create_settings(db)
     summary = staff_results_summary(examination_id=examination_id, class_id=class_id, include_pending=include_pending, db=db)
     pdf_bytes = generate_overall_result_sheet_pdf(
-        title="OVERALL STUDENT EXAMINATION RESULT LEDGER",
+        title="OVERALL STUDENT EXAMINATION RESULT BANNER",
         subtitle=f"Prepared by {current_user.full_name} ({current_user.username}) • Generated {_fmt_ist(datetime.utcnow())}",
         entries=summary["rows"],
+        subject_columns=summary["subject_columns"],
         logo_path=settings.logo_path,
         tuition_name=settings.tuition_name,
         tagline=settings.tagline,
@@ -706,6 +657,7 @@ def staff_preview_question_paper(
                 "question_text": q.question_text,
                 "marks": float(q.marks),
                 "match_pairs": q.match_pairs or [],
+                "diagram_spec": q.diagram_spec,
                 "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
             }
             for q in qp.questions
@@ -755,6 +707,7 @@ def staff_download_confidential_question_paper_pdf(
                 "question_text": q.question_text,
                 "marks": float(q.marks),
                 "match_pairs": q.match_pairs,
+                "diagram_spec": q.diagram_spec,
                 "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
             }
             for q in qp.questions

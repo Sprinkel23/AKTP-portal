@@ -2854,6 +2854,44 @@ export default function AdminPortal() {
             </div>
           </div>
 
+          <div className="bg-gradient-to-r from-[#081B4B] to-[#1E40AF] text-white rounded-2xl p-5 shadow-md border-b-4 border-[#C9A227] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">Single Shareable Poster / Gazette Link</div>
+              <h4 className="font-extrabold text-base">One-Link Overall Student Mark Sheet (Individual Subject Columns)</h4>
+              <p className="text-xs text-blue-100 mt-0.5">
+                Share one direct link so anyone can view or download the Banner Poster Mark Sheet PDF with every subject column &amp; student marks aligned below.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  const qs = new URLSearchParams({ include_pending: "false" });
+                  if (reportFilters.class_id) qs.set("class_id", reportFilters.class_id);
+                  if (reportFilters.examination_id) qs.set("examination_id", reportFilters.examination_id);
+                  const url = `${window.location.origin}/api/public/overall-marksheet/pdf?${qs.toString()}`;
+                  navigator.clipboard?.writeText(url);
+                  notify(`One-Click Overall Mark Sheet PDF Link copied: ${url}`);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                <Copy className="w-3.5 h-3.5" /> Copy One-Click PDF Link
+              </button>
+              <a
+                href={`/overall-marksheet?${new URLSearchParams({
+                  ...(reportFilters.class_id ? { class_id: reportFilters.class_id } : {}),
+                  ...(reportFilters.examination_id ? { examination_id: reportFilters.examination_id } : {}),
+                  include_pending: "false",
+                }).toString()}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#C9A227] text-[#081B4B]"
+              >
+                <ExternalLink className="w-3.5 h-3.5" /> Open Poster Page
+              </a>
+            </div>
+          </div>
+
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {REPORT_LIST.map((r) => (
               <div key={r.id} className="bg-white rounded-2xl p-4 shadow-sm border flex flex-col justify-between gap-3">

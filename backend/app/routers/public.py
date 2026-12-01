@@ -21,6 +21,7 @@ from app.security import create_signed_payload, decode_signed_payload, get_optio
 from app.services.helpers import (
     build_certificate_pdf_bytes,
     build_circular_pdf_bytes,
+    build_overall_marksheet_payload,
     compute_class_rank,
     compute_grade,
     create_revaluation_request_record,
@@ -29,7 +30,7 @@ from app.services.helpers import (
     serialize_certificate,
 )
 from app.services.notifications import build_direct_links, send_notification
-from app.services.pdf_generator import _doc_signature_hash, generate_fee_receipt_pdf, generate_marks_card_pdf, generate_salary_slip_pdf, number_to_words, result_division
+from app.services.pdf_generator import _doc_signature_hash, generate_fee_receipt_pdf, generate_marks_card_pdf, generate_overall_result_sheet_pdf, generate_salary_slip_pdf, number_to_words, result_division
 
 router = APIRouter(prefix="/api/public", tags=["Public"])
 
@@ -993,3 +994,82 @@ def get_public_quiz_info(share_code: str, db: Session = Depends(get_db)):
         "instructions": qp.instructions,
         "tuition_name": settings.tuition_name,
     }
+
+
+@router.get("/overall-marksheet")
+def get_public_overall_marksheet(
+    examination_id: Optional[int] = None,
+    class_id: Optional[int] = None,
+    include_pending: bool = True,
+    db: Session = Depends(get_db),
+):
+    payload = build_overall_marksheet_payload(
+        db,
+        examination_id=examination_id,
+        class_id=class_id,
+        include_pending=include_pending,
+    )
+    exams = [
+        {"id": ex.id, "name": ex.name, "class_name": f"{ex.school_class.name} ({ex.school_class.section})" if ex.school_class else ""}
+        for ex in db.query(Examination).order_by(Examination.id.desc()).all()
+    ]
+    classes = [
+        {"id": c.id, "name": f"{c.name} ({c.section})"}
+        for c in db.query(SchoolClass).filter(SchoolClass.is_active == True).order_by(SchoolClass.grade_level).all()
+    ]
+    qs = []
+    if examination_id:
+        qs.append(f"examination_id={examination_id}")
+    if class_id:
+        qs.append(f"class_id={class_id}")
+    qs.append(f"include_pending={'true' if include_pending else 'false'}")
+    pdf_path = f"/api/public/overall-marksheet/pdf?{'&'.join(qs)}"
+    return {
+        **payload,
+        "exams": exams,
+        "classes": classes,
+        "pdf_url": pdf_path,
+    }
+
+
+@router.get("/overall-marksheet/pdf")
+def download_public_overall_marksheet_pdf(
+    examination_id: Optional[int] = None,
+    class_id: Optional[int] = None,
+    include_pending: bool = True,
+    db: Session = Depends(get_db),
+):
+    settings = get_or_create_settings(db)
+    payload = build_overall_marksheet_payload(
+        db,
+        examination_id=examination_id,
+        class_id=class_id,
+        include_pending=include_pending,
+    )
+    ex_title = "CONSOLIDATED OVERALL MARK SHEET BANNER"
+    if examination_id:
+        ex_obj = db.query(Examination).filter(Examination.id == examination_id).first()
+        if ex_obj:
+            ex_title = f"{ex_obj.name.upper()} — OVERALL MARK SHEET"
+    cls_sub = "All Classes"
+    if class_id:
+        c_obj = db.query(SchoolClass).filter(SchoolClass.id == class_id).first()
+        if c_obj:
+            cls_sub = f"{c_obj.name} ({c_obj.section})"
+    pdf_bytes = generate_overall_result_sheet_pdf(
+        title=ex_title,
+        subtitle=f"{cls_sub}  •  Generated {datetime.utcnow().strftime('%d %b %Y')}",
+        entries=payload["rows"],
+        subject_columns=payload["subject_columns"],
+        logo_path=settings.logo_path,
+        tuition_name=settings.tuition_name,
+        tagline=settings.tagline,
+        director_name=settings.director_name,
+        director_designation=settings.director_designation,
+        signature_path=settings.director_signature_path,
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="AK_Tuition_Overall_Marksheet_Poster.pdf"'},
+    )

@@ -371,6 +371,7 @@ class Question(Base):
     order_index = Column(Integer, nullable=False, default=1)
     correct_answer = Column(Text, nullable=True)
     match_pairs = Column(JSON, nullable=True)  # e.g. [{"left": "...", "right": "..."}]
+    diagram_spec = Column(JSON, nullable=True)  # Visual diagram specification for Class 1/2/Geometry
     explanation = Column(Text, nullable=True)
 
     question_paper = relationship("QuestionPaper", back_populates="questions")

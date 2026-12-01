@@ -1327,6 +1327,88 @@ def _build_blueprint_specs(payload: TeacherAiQuestionPaperRequest) -> Optional[l
     return specs
 
 
+def _build_primary_diagram_question(idx: int, qt: str, mk: float, subject_name: str, concept: str) -> dict:
+    """Visual picture/diagram question presets tailored for 1st & 2nd Standard primary students."""
+    presets = [
+        {
+            "question_text": "Count the stars on both sides and find the total number shown in the diagram:",
+            "diagram_spec": {"kind": "count_shapes", "shape": "star", "left_count": 4, "right_count": 3, "operator": "+"},
+            "correct_answer": "7",
+            "explanation": "Left group = 4 stars, Right group = 3 stars. 4 + 3 = 7 stars.",
+            "options": [
+                {"option_label": "A", "option_text": "7", "is_correct": True},
+                {"option_label": "B", "option_text": "6", "is_correct": False},
+                {"option_label": "C", "option_text": "8", "is_correct": False},
+                {"option_label": "D", "option_text": "5", "is_correct": False},
+            ],
+        },
+        {
+            "question_text": "Look at the shapes (A), (B), (C), (D) below. Which letter shows a Triangle?",
+            "diagram_spec": {"kind": "identify_shapes", "shapes": ["circle", "triangle", "square", "rectangle"]},
+            "correct_answer": "B (Triangle)",
+            "explanation": "(A) Circle, (B) Triangle, (C) Square, (D) Rectangle.",
+            "options": [
+                {"option_label": "A", "option_text": "(A)", "is_correct": False},
+                {"option_label": "B", "option_text": "(B)", "is_correct": True},
+                {"option_label": "C", "option_text": "(C)", "is_correct": False},
+                {"option_label": "D", "option_text": "(D)", "is_correct": False},
+            ],
+        },
+        {
+            "question_text": "Look at the analog clock diagram below and write the correct time:",
+            "diagram_spec": {"kind": "clock", "hour": 3, "minute": 0},
+            "correct_answer": "3:00 (3 O'clock)",
+            "explanation": "Short hour hand points at 3 and long minute hand points at 12.",
+            "options": [
+                {"option_label": "A", "option_text": "3:00", "is_correct": True},
+                {"option_label": "B", "option_text": "12:15", "is_correct": False},
+                {"option_label": "C", "option_text": "6:00", "is_correct": False},
+                {"option_label": "D", "option_text": "9:00", "is_correct": False},
+            ],
+        },
+        {
+            "question_text": "Observe the jump shown on the number line diagram and complete the addition sentence:",
+            "diagram_spec": {"kind": "number_line", "start": 0, "end": 10, "jump_from": 2, "jump_to": 7},
+            "correct_answer": "2 + 5 = 7",
+            "explanation": "Starting at 2 and jumping 5 steps forward lands at 7.",
+            "options": [
+                {"option_label": "A", "option_text": "2 + 5 = 7", "is_correct": True},
+                {"option_label": "B", "option_text": "2 + 4 = 6", "is_correct": False},
+                {"option_label": "C", "option_text": "3 + 5 = 8", "is_correct": False},
+                {"option_label": "D", "option_text": "1 + 6 = 7", "is_correct": False},
+            ],
+        },
+        {
+            "question_text": "Look at the shaded boxes in the strip diagram and write the fraction of shaded parts:",
+            "diagram_spec": {"kind": "fractions", "total_parts": 4, "shaded_parts": 3},
+            "correct_answer": "3/4",
+            "explanation": "3 equal parts are shaded out of 4 total parts = 3/4.",
+            "options": [
+                {"option_label": "A", "option_text": "3/4", "is_correct": True},
+                {"option_label": "B", "option_text": "1/4", "is_correct": False},
+                {"option_label": "C", "option_text": "2/4", "is_correct": False},
+                {"option_label": "D", "option_text": "4/4", "is_correct": False},
+            ],
+        },
+    ]
+    p = presets[(idx - 1) % len(presets)]
+    return {
+        "question_type": qt,
+        "question_text": p["question_text"] if qt != "FILL_IN_BLANK" else p["question_text"] + " (Answer: ________)",
+        "marks": float(mk),
+        "options": p["options"] if qt == "MCQ" else [],
+        "match_pairs": [
+            {"left": "A. Circle", "right": "Round shape with 0 corners"},
+            {"left": "B. Triangle", "right": "3 sides and 3 corners"},
+            {"left": "C. Square", "right": "4 equal sides"},
+            {"left": "D. Clock 3:00", "right": "Hour hand on 3, Minute on 12"},
+        ] if qt == "MATCH_FOLLOWING" else [],
+        "diagram_spec": p["diagram_spec"],
+        "correct_answer": p["correct_answer"],
+        "explanation": p["explanation"],
+    }
+
+
 def _build_syllabus_fallback_questions(
     subject_name: str,
     class_name: str,
@@ -1335,6 +1417,8 @@ def _build_syllabus_fallback_questions(
     syllabus_text: str,
     total_marks: float,
     explicit_specs: Optional[list[tuple[str, float]]] = None,
+    grade_level: Optional[int] = None,
+    difficulty_level: str = "HIGH_LEVEL",
 ) -> list[dict]:
     raw_lines = [
         ln.strip("•-*0123456789. \t")
@@ -1365,21 +1449,36 @@ def _build_syllabus_fallback_questions(
                 ("FIVE_MARK", 5), ("FIVE_MARK", 5),
             ]
 
+    is_primary_visual = bool(
+        (grade_level is not None and grade_level <= 2)
+        or difficulty_level.upper() == "PRIMARY_VISUAL"
+        or any(tok in class_name.lower() for tok in ("class 1", "class 2", "1st", "2nd"))
+    )
+    is_high_level = difficulty_level.upper() == "HIGH_LEVEL" and not is_primary_visual
+
     qs = []
     for i, (qt, mk) in enumerate(specs, start=1):
         concept = _c(i - 1)
+        if is_primary_visual and (i <= 5 or qt in {"MCQ", "FILL_IN_BLANK", "ONE_MARK", "TWO_MARK"}):
+            qs.append(_build_primary_diagram_question(i, qt, mk, subject_name, concept))
+            continue
         if qt == "MCQ":
             qs.append({
                 "question_type": "MCQ",
-                "question_text": f"Which of the following statements best describes the fundamental principle of '{concept}' in {subject_name}?",
+                "question_text": (
+                    f"[HOTS] A system governed by '{concept}' undergoes a two-fold change in {subject_name}. Which analytical conclusion holds true?"
+                    if is_high_level
+                    else f"Which of the following statements best describes the fundamental principle of '{concept}' in {subject_name}?"
+                ),
                 "marks": float(mk),
                 "options": [
-                    {"option_label": "A", "option_text": f"Core definition & verified rule of {concept}", "is_correct": True},
-                    {"option_label": "B", "option_text": f"Unrelated secondary phenomenon outside {concept}", "is_correct": False},
+                    {"option_label": "A", "option_text": f"Core analytical relationship & verified condition of {concept}", "is_correct": True},
+                    {"option_label": "B", "option_text": f"Linear approximation invalid outside {concept}", "is_correct": False},
                     {"option_label": "C", "option_text": f"Inverse assumption contradictory to {concept}", "is_correct": False},
                     {"option_label": "D", "option_text": "None of the above", "is_correct": False},
                 ],
                 "match_pairs": [],
+                "diagram_spec": {"kind": "geometry", "shape": "right_triangle", "labels": ["Height = 3 cm", "Base = 4 cm", "Hypotenuse = ?"]} if (is_high_level and "math" in subject_name.lower() and i == 1) else None,
                 "correct_answer": "A",
             })
         elif qt == "FILL_IN_BLANK":
@@ -1473,6 +1572,8 @@ def _align_ai_questions_to_specs(
             chosen["match_pairs"] = []
         elif not chosen.get("match_pairs"):
             chosen["match_pairs"] = fallback_questions[idx].get("match_pairs") or []
+        if not chosen.get("diagram_spec") and fallback_questions[idx].get("diagram_spec"):
+            chosen["diagram_spec"] = fallback_questions[idx].get("diagram_spec")
         aligned.append(chosen)
     return aligned
 
@@ -1518,6 +1619,7 @@ def list_question_papers(current_user: User = Depends(require_roles(["teacher"])
                     "marks": float(q.marks),
                     "correct_answer": q.correct_answer or "",
                     "explanation": q.explanation or "",
+                    "diagram_spec": q.diagram_spec,
                 }
                 for q in qp.questions
             ],
@@ -1559,11 +1661,30 @@ def ai_generate_question_paper_draft(
         payload.syllabus_text or "",
         effective_total,
         explicit_specs=explicit_specs,
+        grade_level=cls.grade_level,
+        difficulty_level=payload.difficulty_level or "HIGH_LEVEL",
     )
 
     settings = get_or_create_settings(db)
     api_key = getattr(settings, "gemini_api_key", None) or GEMINI_API_KEY
     title = (payload.title or f"{subj.name} — {payload.topic}").strip()
+
+    is_primary_cls = bool(cls.grade_level <= 2 or (payload.difficulty_level or "").upper() == "PRIMARY_VISUAL")
+    diagram_prompt_note = (
+        "- IMPORTANT FOR 1ST/2ND STANDARD: Include visual 'diagram_spec' JSON on at least 50% of questions so young students see diagrams (not only text!). "
+        'Allowed diagram_spec formats: {"kind":"count_shapes","shape":"star|circle|triangle|square","left_count":4,"right_count":3,"operator":"+"}, '
+        '{"kind":"identify_shapes","shapes":["circle","triangle","square","rectangle"]}, '
+        '{"kind":"clock","hour":3,"minute":0}, {"kind":"number_line","start":0,"end":10,"jump_from":2,"jump_to":7}, '
+        '{"kind":"fractions","total_parts":4,"shaded_parts":3}.\n'
+        if is_primary_cls
+        else '- Optional visual diagram_spec where geometric figure helps: {"kind":"geometry","shape":"right_triangle","labels":["Height = 3 cm","Base = 4 cm","Hypotenuse = ?"]}.\n'
+    )
+    level_note = (
+        "- Rigor & Difficulty: HIGH-LEVEL Board / Olympiad / HOTS analytical & multi-step application questions (avoid trivial one-word recall in subjective sections).\n"
+        if (payload.difficulty_level or "HIGH_LEVEL").upper() == "HIGH_LEVEL" and not is_primary_cls
+        else f"- Difficulty Mode: {payload.difficulty_level}.\n"
+    )
+    chat_note = f"- Teacher Chat Instruction: {payload.chat_prompt.strip()}\n" if (payload.chat_prompt or "").strip() else ""
 
     blueprint_desc = ""
     if explicit_specs is not None:
@@ -1582,22 +1703,25 @@ def ai_generate_question_paper_draft(
     if api_key:
         try:
             prompt = (
-                f"Generate a standard board-style question paper JSON for {class_label}, Subject: {subj.name}.\n"
+                f"Generate a high-quality board/institutional question paper JSON for {class_label}, Subject: {subj.name}.\n"
                 f"Topic: {payload.topic}\n"
                 f"Chapters: {payload.chapters or 'Included unit chapters'}\n"
                 f"Syllabus / Reference Copy:\n{(payload.syllabus_text or 'Follow standard curriculum')[:3000]}\n\n"
                 f"Requirements:\n"
+                f"{level_note}"
+                f"{chat_note}"
+                f"{diagram_prompt_note}"
                 f"- Duration: {payload.duration_minutes} minutes, Exact Total Marks: {effective_total:g}.\n"
                 f"{blueprint_desc}"
                 f"- Return STRICT JSON ONLY (no markdown fences) with keys:\n"
-                f'  {{"title": "...", "instructions": "...", "evaluation_scheme": "...", "questions": [{{"question_type": "MCQ|FILL_IN_BLANK|MATCH_FOLLOWING|ONE_MARK|TWO_MARK|THREE_MARK|FOUR_MARK|FIVE_MARK|SIX_PLUS_MARK", "question_text": "...", "marks": 1, "correct_answer": "Full concise model answer", "explanation": "Stepwise marks split / valuation rubric", "match_pairs": [{{"left": "...", "right": "..."}}], "options": [{{"option_label": "A", "option_text": "...", "is_correct": true}}]}}]}}\n'
+                f'  {{"title": "...", "instructions": "...", "evaluation_scheme": "...", "questions": [{{"question_type": "MCQ|FILL_IN_BLANK|MATCH_FOLLOWING|ONE_MARK|TWO_MARK|THREE_MARK|FOUR_MARK|FIVE_MARK|SIX_PLUS_MARK", "question_text": "...", "marks": 1, "correct_answer": "Full concise model answer", "explanation": "Stepwise marks split / valuation rubric", "diagram_spec": null, "match_pairs": [{{"left": "...", "right": "..."}}], "options": [{{"option_label": "A", "option_text": "...", "is_correct": true}}]}}]}}\n'
                 f"- The sum of marks across all questions MUST equal {effective_total:g}."
             )
             r = httpx.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
                 json={
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json", "maxOutputTokens": 2800},
+                    "generationConfig": {"temperature": 0.35, "responseMimeType": "application/json", "maxOutputTokens": 3200},
                 },
                 timeout=22.0,
             )
@@ -1620,6 +1744,7 @@ def ai_generate_question_paper_draft(
                             "marks": max(1.0, float(q.get("marks", 1) or 1)),
                             "correct_answer": q.get("correct_answer") or "",
                             "explanation": q.get("explanation") or "",
+                            "diagram_spec": q.get("diagram_spec") if isinstance(q.get("diagram_spec"), dict) else None,
                             "match_pairs": q.get("match_pairs") if qt == "MATCH_FOLLOWING" else [],
                             "options": q.get("options") if qt == "MCQ" else [],
                         })
@@ -1712,6 +1837,7 @@ def create_question_paper(
             order_index=q_in.order_index or idx,
             correct_answer=q_in.correct_answer,
             match_pairs=q_in.match_pairs,
+            diagram_spec=q_in.diagram_spec,
             explanation=q_in.explanation,
         )
         db.add(q_obj)
@@ -2128,6 +2254,7 @@ def download_question_paper_pdf(
                 "question_text": q.question_text,
                 "marks": float(q.marks),
                 "match_pairs": q.match_pairs,
+                "diagram_spec": q.diagram_spec,
                 "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
             }
             for q in qp.questions

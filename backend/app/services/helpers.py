@@ -654,3 +654,107 @@ def save_revaluation_scanned_script(
         "dispatches": dispatches,
         "message": f"Scanned Answer Script Copy attached for request #{req_row.id}!",
     }
+
+
+def build_overall_marksheet_payload(
+    db: Session,
+    *,
+    examination_id: Optional[int] = None,
+    class_id: Optional[int] = None,
+    student_id: Optional[int] = None,
+    include_pending: bool = True,
+) -> dict:
+    """Build consolidated student marks matrix with individual subject columns for Banner/Poster Result Sheet PDFs."""
+    from app.models import Mark, Student
+    from app.security import create_signed_payload
+    from app.services.pdf_generator import result_division
+
+    settings = get_or_create_settings(db)
+    q = db.query(Mark).join(Student)
+    if not include_pending:
+        q = q.filter(Mark.status == "PUBLISHED")
+    if class_id:
+        q = q.filter(Student.class_id == class_id)
+    if student_id:
+        q = q.filter(Mark.student_id == student_id)
+    if examination_id:
+        q = q.filter(Mark.examination_id == examination_id)
+    marks = q.order_by(Mark.examination_id.desc(), Student.class_id.asc(), Student.student_code.asc(), Mark.subject_id.asc()).all()
+
+    subject_cols_map: dict[str, dict] = {}
+    grouped: dict[tuple[int, int], dict] = {}
+    for m in marks:
+        subj = m.subject
+        s_key = (subj.code or f"SUB{subj.id}" if subj else f"SUB{m.subject_id}").strip().upper()
+        s_name = subj.name if subj else s_key
+        mx = float(m.max_marks)
+        if s_key not in subject_cols_map:
+            short_nm = s_name if len(s_name) <= 11 else s_key
+            subject_cols_map[s_key] = {
+                "key": s_key,
+                "name": s_name,
+                "label": f"{short_nm} ({mx:g})",
+            }
+
+        key = (m.examination_id, m.student_id)
+        if key not in grouped:
+            grouped[key] = {
+                "examination_id": m.examination_id,
+                "exam_name": m.examination.name if m.examination else "",
+                "exam_status": m.examination.status if m.examination else "",
+                "student": m.student,
+                "obtained": 0.0,
+                "max": 0.0,
+                "any_fail": False,
+                "subjects": [],
+                "subject_marks": {},
+                "statuses": set(),
+            }
+        obt = float(m.marks_obtained)
+        grouped[key]["obtained"] += obt
+        grouped[key]["max"] += mx
+        is_sub_fail = obt < round(mx * 0.35, 2)
+        if is_sub_fail:
+            grouped[key]["any_fail"] = True
+        grouped[key]["statuses"].add(m.status)
+        grouped[key]["subjects"].append(f"{s_key}: {obt:g}/{mx:g}")
+        grouped[key]["subject_marks"][s_key] = {
+            "obtained": round(obt, 2),
+            "max": round(mx, 2),
+            "fail": is_sub_fail,
+            "header": subject_cols_map[s_key]["label"],
+        }
+
+    subject_columns = list(subject_cols_map.values())
+    rows = []
+    for (_, _), g in grouped.items():
+        st = g["student"]
+        pct = round((g["obtained"] / g["max"]) * 100, 2) if g["max"] else 0.0
+        grade, _ = compute_grade(pct, settings.grading_rules)
+        rank, tot_in_cls = compute_class_rank(db, g["examination_id"], st.class_id, st.id)
+        res_lbl = result_division(pct, g["any_fail"])
+        pdf_tok = create_signed_payload({"sid": st.id, "eid": g["examination_id"]}, expire_minutes=60 * 24 * 30)
+        marksheet_url = f"https://aktp-backend-production.up.railway.app/api/public/marksheet/pdf?token={pdf_tok}"
+        rows.append({
+            "examination_id": g["examination_id"],
+            "exam_name": g["exam_name"],
+            "student_id": st.id,
+            "student_code": st.student_code,
+            "student_name": st.student_name,
+            "class_name": f"{st.school_class.name if st.school_class else ''} ({st.section})",
+            "student_phone": st.student_phone,
+            "parent_phone": st.parent_phone,
+            "subjects_summary": ", ".join(g["subjects"]),
+            "subject_marks": g["subject_marks"],
+            "total_obtained": round(g["obtained"], 2),
+            "total_max": round(g["max"], 2),
+            "percentage": pct,
+            "grade": grade,
+            "rank": rank,
+            "total_in_class": tot_in_cls,
+            "result_label": res_lbl,
+            "mark_statuses": sorted(list(g["statuses"])),
+            "is_published": "PUBLISHED" in g["statuses"],
+            "marksheet_pdf_url": marksheet_url,
+        })
+    return {"subject_columns": subject_columns, "rows": rows}

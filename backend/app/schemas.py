@@ -240,6 +240,7 @@ class QuestionInput(BaseModel):
     order_index: int = 1
     correct_answer: Optional[str] = None
     match_pairs: Optional[List[dict]] = None
+    diagram_spec: Optional[dict] = None
     explanation: Optional[str] = None
     options: List[QuestionOptionInput] = []
 
@@ -512,6 +513,8 @@ class TeacherAiQuestionPaperRequest(BaseModel):
     duration_minutes: int = Field(60, ge=15, le=240)
     total_marks: float = Field(20, gt=0, le=500)
     watermark_text: Optional[str] = None
+    difficulty_level: str = "HIGH_LEVEL"
+    chat_prompt: Optional[str] = None
     mcq_count: Optional[int] = Field(None, ge=0, le=50)
     fill_blank_count: Optional[int] = Field(None, ge=0, le=50)
     match_count: Optional[int] = Field(None, ge=0, le=20)

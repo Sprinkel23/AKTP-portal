@@ -126,6 +126,7 @@ def partner_preview_question_paper(
                 "question_text": q.question_text,
                 "marks": float(q.marks),
                 "match_pairs": q.match_pairs or [],
+                "diagram_spec": q.diagram_spec,
                 "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
             }
             for q in qp.questions
@@ -180,6 +181,7 @@ def partner_download_question_paper_pdf(
                 "question_text": q.question_text,
                 "marks": float(q.marks),
                 "match_pairs": q.match_pairs,
+                "diagram_spec": q.diagram_spec,
                 "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
             }
             for q in qp.questions
