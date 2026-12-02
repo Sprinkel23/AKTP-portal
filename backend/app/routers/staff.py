@@ -46,6 +46,7 @@ from app.services.notifications import (
     send_notification,
 )
 from app.services.pdf_generator import (
+    generate_answer_scheme_pdf,
     generate_branded_table_pdf,
     generate_fee_receipt_pdf,
     generate_overall_result_sheet_pdf,
@@ -550,7 +551,7 @@ def staff_send_student_marks_notification(
 
 @router.get("/question-papers")
 def staff_list_question_papers(db: Session = Depends(get_db)):
-    # Strictly only Admin-approved papers sent through the secure dispatch channel
+    # Strictly only Admin-approved papers sent through the secure dispatch channel & still inside 2-hour window
     papers = (
         db.query(QuestionPaper)
         .filter(QuestionPaper.admin_approved == True)
@@ -559,6 +560,11 @@ def staff_list_question_papers(db: Session = Depends(get_db)):
     )
     teacher_map = {t.id: t.teacher_name for t in db.query(Teacher).all()}
     now_utc = datetime.utcnow()
+    active_papers = [
+        qp
+        for qp in papers
+        if not (getattr(qp, "qpds_expires_at", None) and now_utc >= qp.qpds_expires_at)
+    ]
     return [
         {
             "id": qp.id,
@@ -582,12 +588,15 @@ def staff_list_question_papers(db: Session = Depends(get_db)):
             "qpds_unlock_at": qp.qpds_unlock_at.isoformat() if qp.qpds_unlock_at else None,
             "qpds_unlock_at_label": _fmt_ist(qp.qpds_unlock_at) if qp.qpds_unlock_at else None,
             "qpds_is_sealed": bool(qp.qpds_unlock_at and now_utc < qp.qpds_unlock_at),
+            "qpds_expires_at": qp.qpds_expires_at.isoformat() if getattr(qp, "qpds_expires_at", None) else None,
+            "qpds_expires_at_label": _fmt_ist(qp.qpds_expires_at) if getattr(qp, "qpds_expires_at", None) else None,
+            "expires_remaining_minutes": max(0, int((qp.qpds_expires_at - now_utc).total_seconds() // 60)) if getattr(qp, "qpds_expires_at", None) else None,
             "pin_required": True,
             "staff_downloaded_at_label": _fmt_ist(qp.staff_downloaded_at) if qp.staff_downloaded_at else None,
             "staff_downloaded_by": qp.staff_downloaded_by,
             "staff_download_count": int(qp.staff_download_count or 0),
         }
-        for qp in papers
+        for qp in active_papers
     ]
 
 
@@ -603,6 +612,12 @@ def staff_question_paper_pin_inbox(
         .order_by(QuestionPaper.approved_at.desc(), QuestionPaper.id.desc())
         .all()
     )
+    now_utc = datetime.utcnow()
+    active_papers = [
+        qp
+        for qp in papers
+        if not (getattr(qp, "qpds_expires_at", None) and now_utc >= qp.qpds_expires_at)
+    ]
     return [
         {
             "paper_id": qp.id,
@@ -612,9 +627,10 @@ def staff_question_paper_pin_inbox(
             "subject_name": qp.subject.name if qp.subject else "",
             "staff_download_pin": qp.staff_download_pin,
             "approved_at_label": _fmt_ist(qp.approved_at) if qp.approved_at else None,
+            "expires_at_label": _fmt_ist(qp.qpds_expires_at) if getattr(qp, "qpds_expires_at", None) else None,
             "staff_name": current_user.full_name,
         }
-        for qp in papers
+        for qp in active_papers
     ]
 
 
@@ -623,10 +639,16 @@ def _verify_staff_qp_access(qp: Optional[QuestionPaper], pin: Optional[str]) -> 
         raise HTTPException(status_code=404, detail="Question paper not found.")
     if not getattr(qp, "admin_approved", False):
         raise HTTPException(status_code=403, detail="This question paper has not yet been approved and dispatched by the Administrator.")
-    if qp.qpds_unlock_at and datetime.utcnow() < qp.qpds_unlock_at:
+    now_utc = datetime.utcnow()
+    if qp.qpds_unlock_at and now_utc < qp.qpds_unlock_at:
         raise HTTPException(
             status_code=423,
             detail=f"QPDS Vault SEALED! Automatic unlock is scheduled for {_fmt_ist(qp.qpds_unlock_at)}.",
+        )
+    if getattr(qp, "qpds_expires_at", None) and now_utc >= qp.qpds_expires_at:
+        raise HTTPException(
+            status_code=410,
+            detail="This confidential question paper / answer sheet expired after its 2-hour security window and disappeared automatically.",
         )
     expected_pin = (qp.staff_download_pin or "").strip()
     supplied_pin = (pin or "").strip()
@@ -731,6 +753,52 @@ def staff_download_confidential_question_paper_pdf(
         content=pdf_bytes,
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="AK_CONFIDENTIAL_QP_{qp.id}.pdf"'},
+    )
+
+
+@router.get("/question-papers/{paper_id}/scheme-pdf")
+def staff_download_confidential_answer_scheme_pdf(
+    paper_id: int,
+    pin: str = Query(...),
+    current_user: User = Depends(require_roles(["staff"])),
+    db: Session = Depends(get_db),
+):
+    qp = _verify_staff_qp_access(
+        db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first(),
+        pin,
+    )
+    settings = get_or_create_settings(db)
+    pdf_bytes = generate_answer_scheme_pdf(
+        tuition_name=settings.tuition_name,
+        logo_path=settings.logo_path,
+        title=qp.title,
+        class_name=f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
+        subject_name=qp.subject.name if qp.subject else "",
+        duration_minutes=qp.duration_minutes,
+        total_marks=float(qp.total_marks),
+        evaluation_scheme=qp.evaluation_scheme or "",
+        director_name=settings.director_name,
+        paper_id=qp.id,
+        exam_name=qp.examination.name if qp.examination else qp.title,
+        subject_code=qp.subject.code if qp.subject else None,
+        generated_at_str=_fmt_ist(datetime.utcnow()),
+        questions=[
+            {
+                "question_type": q.question_type,
+                "question_text": q.question_text,
+                "marks": float(q.marks),
+                "correct_answer": q.correct_answer,
+                "explanation": q.explanation,
+                "match_pairs": q.match_pairs,
+                "options": [{"option_label": o.option_label, "option_text": o.option_text, "is_correct": o.is_correct} for o in q.options],
+            }
+            for q in qp.questions
+        ],
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="AK_CONFIDENTIAL_SCHEME_{qp.id}.pdf"'},
     )
 
 

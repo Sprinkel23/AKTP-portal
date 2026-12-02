@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from app.config import ASSETS_DIR, CORS_ORIGINS, UPLOADS_DIR
 from app.database import Base, SessionLocal, engine
-from app.models import Role, User
+from app.models import AcademicYear, Role, SchoolClass, User
 from app.routers import admin, auth, parent, partner, public, staff, student, teacher
 from app.security import hash_password
 from app.seed import seed_database
@@ -32,6 +32,8 @@ async def lifespan(app: FastAPI):
             "ALTER TABLE question_papers ADD COLUMN IF NOT EXISTS quiz_link_enabled BOOLEAN NOT NULL DEFAULT TRUE",
             "ALTER TABLE question_papers ADD COLUMN IF NOT EXISTS qpds_sent_at TIMESTAMP",
             "ALTER TABLE question_papers ADD COLUMN IF NOT EXISTS qpds_unlock_at TIMESTAMP",
+            "ALTER TABLE question_papers ADD COLUMN IF NOT EXISTS qpds_expires_at TIMESTAMP",
+            "ALTER TABLE partner_paper_dispatches ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP",
             "ALTER TABLE questions ADD COLUMN IF NOT EXISTS diagram_spec JSON",
             "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS image_path TEXT",
             "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS reference_number VARCHAR(64)",
@@ -79,7 +81,12 @@ async def lifespan(app: FastAPI):
                     is_active=True,
                 )
             )
-            db.commit()
+        curr_year = db.query(AcademicYear).filter(AcademicYear.is_current == True).first() or db.query(AcademicYear).first()
+        if curr_year:
+            for g_lvl, c_name in [(-1, "LKG"), (0, "UKG")]:
+                if not db.query(SchoolClass).filter(SchoolClass.name == c_name).first():
+                    db.add(SchoolClass(grade_level=g_lvl, name=c_name, section="A", academic_year_id=curr_year.id, capacity=45, is_active=True))
+        db.commit()
     finally:
         db.close()
     yield

@@ -174,6 +174,127 @@ export default function QuestionDiagram({ spec }) {
             </>
           );
         })()}
+
+        {kind === "trace_pattern" && (() => {
+          const pts = "18,60 44,24 70,60 96,24 122,60 148,24 174,60 200,24 226,60 252,24";
+          return (
+            <>
+              <text x="16" y="15" fontSize="8.5" fontWeight="bold" fill="#0A2463">
+                {spec.label || "Trace along dotted pattern lines:"}
+              </text>
+              <polyline
+                points={pts}
+                fill="none"
+                stroke="#2563EB"
+                strokeWidth="2.2"
+                strokeDasharray="4 4"
+              />
+            </>
+          );
+        })()}
+
+        {kind === "count_and_circle" && (() => {
+          const cnt = Math.max(1, Math.min(8, Number(spec.count || 4)));
+          const shape = spec.shape || "apple";
+          const choices = Array.isArray(spec.choices) && spec.choices.length ? spec.choices.slice(0, 4) : [2, 4, 5, 6];
+          return (
+            <>
+              <rect x="8" y="8" width="160" height="66" rx="8" fill="#FFFBEB" stroke="#D97706" strokeWidth="1.2" />
+              {Array.from({ length: cnt }).map((_, i) => {
+                const col = i % 4;
+                const cy = i < 4 ? 27 : 56;
+                return <ShapeToken key={i} shape={shape} cx={28 + col * 36} cy={cy} r={10} fill="#DC2626" />;
+              })}
+              <text x="178" y="21" fontSize="8" fontWeight="bold" fill="#0A2463">Circle Answer:</text>
+              {choices.map((ch, idx) => {
+                const cx = 192 + (idx % 2) * 44;
+                const cy = idx < 2 ? 39 : 62;
+                return (
+                  <g key={idx}>
+                    <circle cx={cx} cy={cy} r="10.5" fill="#FFFFFF" stroke="#0A2463" strokeWidth="1.2" />
+                    <text x={cx} y={cy + 3.5} textAnchor="middle" fontSize="10" fontWeight="bold" fill="#0A2463">
+                      {ch}
+                    </text>
+                  </g>
+                );
+              })}
+            </>
+          );
+        })()}
+
+        {kind === "match_pictures" && (() => {
+          const pairs = Array.isArray(spec.pairs) && spec.pairs.length
+            ? spec.pairs.slice(0, 3)
+            : [
+                { left_shape: "circle", left_label: "Ball", right_label: "A", right_text: "Circle" },
+                { left_shape: "triangle", left_label: "Cap", right_label: "B", right_text: "Triangle" },
+                { left_shape: "star", left_label: "Star", right_label: "C", right_text: "Star" },
+              ];
+          const palette = ["#2563EB", "#EA580C", "#16A34A"];
+          return pairs.map((p, i) => {
+            const cy = 19 + i * 24;
+            return (
+              <g key={i}>
+                <ShapeToken shape={p.left_shape || "circle"} cx={24} cy={cy} r={7.5} fill={palette[i % 3]} />
+                <text x="40" y={cy + 3} fontSize="8.5" fontWeight="bold" fill="#0A2463">{p.left_label || ""}</text>
+                <circle cx="115" cy={cy} r="2.2" fill="#0A2463" />
+                <circle cx="176" cy={cy} r="2.2" fill="#0A2463" />
+                <text x="186" y={cy + 3} fontSize="8.5" fontWeight="bold" fill="#7C1D24">
+                  ({p.right_label || String.fromCharCode(65 + i)}) {p.right_text || ""}
+                </text>
+              </g>
+            );
+          });
+        })()}
+
+        {kind === "odd_one_out" && (() => {
+          const shapes = Array.isArray(spec.shapes) && spec.shapes.length ? spec.shapes.slice(0, 4) : ["star", "star", "circle", "star"];
+          const labels = Array.isArray(spec.labels) && spec.labels.length ? spec.labels : ["1", "2", "3", "4"];
+          return shapes.map((sh, i) => {
+            const bx = 18 + i * 64;
+            return (
+              <g key={i}>
+                <rect x={bx} y="12" width="52" height="46" rx="7" fill="#FFFFFF" stroke="#94A3B8" strokeWidth="1.2" />
+                <ShapeToken shape={sh} cx={bx + 26} cy={35} r={12} fill="#16A34A" />
+                <text x={bx + 26} y="71" textAnchor="middle" fontSize="9.5" fontWeight="bold" fill="#0A2463">
+                  ({labels[i] || i + 1})
+                </text>
+              </g>
+            );
+          });
+        })()}
+
+        {kind === "fill_missing" && (() => {
+          const items = Array.isArray(spec.items) && spec.items.length ? spec.items.slice(0, 6) : ["A", "B", "?", "D", "?"];
+          return (
+            <>
+              <text x="16" y="18" fontSize="9" fontWeight="bold" fill="#0A2463">
+                {spec.title || "Fill the Missing Boxes:"}
+              </text>
+              {items.map((item, i) => {
+                const bx = 16 + i * 44;
+                const isBlank = item === "?" || String(item).trim() === "";
+                return (
+                  <g key={i}>
+                    <rect
+                      x={bx}
+                      y="28"
+                      width="36"
+                      height="36"
+                      rx="6"
+                      fill={isBlank ? "#FEF3C7" : "#FFFFFF"}
+                      stroke="#0A2463"
+                      strokeWidth="1.4"
+                    />
+                    <text x={bx + 18} y="51" textAnchor="middle" fontSize="13" fontWeight="bold" fill={isBlank ? "#B45309" : "#0A2463"}>
+                      {isBlank ? "___" : item}
+                    </text>
+                  </g>
+                );
+              })}
+            </>
+          );
+        })()}
       </svg>
     </div>
   );

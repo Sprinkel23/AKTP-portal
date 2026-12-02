@@ -110,7 +110,7 @@ export default function TeacherPortal() {
   const [autoTopic, setAutoTopic] = useState("");
   const [autoChapters, setAutoChapters] = useState("");
   const [autoSyllabus, setAutoSyllabus] = useState("");
-  const [autoDifficulty, setAutoDifficulty] = useState("HIGH_LEVEL");
+  const [autoDifficulty, setAutoDifficulty] = useState("SCHOOL_STANDARD");
   const [autoChatPrompt, setAutoChatPrompt] = useState("");
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiGenMode, setAiGenMode] = useState("");
@@ -167,6 +167,23 @@ export default function TeacherPortal() {
   const [quizDispatches, setQuizDispatches] = useState([]);
   const [manualSchemeModal, setManualSchemeModal] = useState(null);
   const [savingManualScheme, setSavingManualScheme] = useState(false);
+  const [valuationModal, setValuationModal] = useState(false);
+  const [creatingValuation, setCreatingValuation] = useState(false);
+  const [valForm, setValForm] = useState({
+    paper_id: "",
+    title: "OFFICIAL EXAMINATION VALUATION SHEET",
+    exam_name: "",
+    class_name: "",
+    subject_name: "",
+    subject_code: "",
+    exam_date: new Date().toISOString().slice(0, 10),
+    duration_text: "3 Hours",
+    max_marks: 80,
+    register_boxes: 10,
+    question_rows: 10,
+    valuator_name: "",
+    instructions: "Check all answers carefully. Transfer every mark to the front sheet accurately.",
+  });
   const [teacherChat, setTeacherChat] = useState({ messages: [] });
   const [chatDraft, setChatDraft] = useState("");
   const [sendingChat, setSendingChat] = useState(false);
@@ -1725,8 +1742,17 @@ export default function TeacherPortal() {
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-bold text-navy-900 text-lg">Question Paper & Online Practice Test Builder</h3>
-              <div className={`text-xs font-bold px-3 py-1 rounded-full ${Math.abs(sumQuestionMarks - Number(qpForm.total_marks)) < 0.01 ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
-                Sum of Questions: {sumQuestionMarks} / Configured Total: {qpForm.total_marks}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setValuationModal(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold shadow-sm"
+                >
+                  <FileText className="w-3.5 h-3.5" /> Create Valuation Front Page (1st Page PDF)
+                </button>
+                <div className={`text-xs font-bold px-3 py-1 rounded-full ${Math.abs(sumQuestionMarks - Number(qpForm.total_marks)) < 0.01 ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
+                  Sum of Questions: {sumQuestionMarks} / Configured Total: {qpForm.total_marks}
+                </div>
               </div>
             </div>
 
@@ -1832,9 +1858,11 @@ export default function TeacherPortal() {
                     onChange={(e) => setAutoDifficulty(e.target.value)}
                     className="rounded-lg border px-3 py-2 bg-white font-semibold text-navy-900"
                   >
-                    <option value="HIGH_LEVEL">High-Level Board / HOTS / Olympiad Paper</option>
+                    <option value="SCHOOL_STANDARD">Exact School Standard Version (Matches Pasted Topic/Notes)</option>
+                    <option value="NURSERY_LKG_UKG">UKG / LKG / Nursery Picture &amp; Activity-Based Paper</option>
                     <option value="PRIMARY_VISUAL">1st / 2nd Std Visual Diagram &amp; Activity Paper</option>
-                    <option value="STANDARD">Standard Curriculum Paper</option>
+                    <option value="BOARD_EXAM">Board Exam Standard Pattern Paper</option>
+                    <option value="HIGH_LEVEL">High-Level Board / HOTS / Olympiad Paper</option>
                   </select>
                   <input
                     placeholder="Chat Instruction to Gemini AI (e.g. Include clock & shape counting diagrams for Class 1)"
@@ -2038,14 +2066,19 @@ export default function TeacherPortal() {
                     </div>
                   )}
 
-                  {/* Diagram Picker & Preview (for 1st/2nd Std & Geometry) */}
+                  {/* Diagram Picker & Preview (for UKG/LKG, 1st/2nd Std & Geometry) */}
                   <div className="flex flex-wrap items-center gap-2 bg-white rounded-lg border px-3 py-2">
-                    <span className="text-[11px] font-bold text-navy-900">Visual Diagram (1st/2nd Std &amp; Geometry):</span>
+                    <span className="text-[11px] font-bold text-navy-900">Visual Diagram / UKG-LKG Activity:</span>
                     <select
                       value={q.diagram_spec?.kind || ""}
                       onChange={(e) => {
                         const val = e.target.value;
                         const presets = {
+                          count_and_circle: { kind: "count_and_circle", shape: "apple", count: 4, choices: [2, 4, 5, 6] },
+                          trace_pattern: { kind: "trace_pattern", pattern: "zigzag", label: "Trace from left to right" },
+                          match_pictures: { kind: "match_pictures", pairs: [{ left_shape: "circle", left_label: "Ball", right_label: "A", right_text: "Circle" }, { left_shape: "triangle", left_label: "Cap", right_label: "B", right_text: "Triangle" }, { left_shape: "star", left_label: "Star", right_label: "C", right_text: "Star" }] },
+                          odd_one_out: { kind: "odd_one_out", shapes: ["star", "star", "circle", "star"], labels: ["1", "2", "3", "4"] },
+                          fill_missing: { kind: "fill_missing", items: ["A", "B", "?", "D", "?"], title: "Complete the Train Sequence" },
                           count_shapes: { kind: "count_shapes", shape: "star", left_count: 4, right_count: 3, operator: "+" },
                           identify_shapes: { kind: "identify_shapes", shapes: ["circle", "triangle", "square", "rectangle"] },
                           clock: { kind: "clock", hour: 3, minute: 0 },
@@ -2060,10 +2093,15 @@ export default function TeacherPortal() {
                       className="rounded border px-2 py-1 text-xs bg-slate-50"
                     >
                       <option value="">No Diagram (Text Only)</option>
-                      <option value="count_shapes">Picture Counting &amp; Addition (Stars/Shapes)</option>
-                      <option value="identify_shapes">Identify Shapes (Circle / Triangle / Square)</option>
-                      <option value="clock">Analog Clock Time Reading</option>
-                      <option value="number_line">Number Line Jump Diagram</option>
+                      <option value="count_and_circle">UKG/LKG: Count Pictures &amp; Circle Number</option>
+                      <option value="trace_pattern">UKG/LKG: Trace Dotted Pattern Lines</option>
+                      <option value="match_pictures">UKG/LKG: Match Picture to Shape</option>
+                      <option value="odd_one_out">UKG/LKG: Spot the Odd One Out</option>
+                      <option value="fill_missing">UKG/LKG: Fill Missing Letter/Number Train</option>
+                      <option value="count_shapes">Class 1/2: Picture Counting &amp; Addition</option>
+                      <option value="identify_shapes">Class 1/2: Identify Shapes (Circle / Triangle / Square)</option>
+                      <option value="clock">Class 1/2: Analog Clock Time Reading</option>
+                      <option value="number_line">Class 1/2: Number Line Jump Diagram</option>
                       <option value="fractions">Shaded Fraction Strip Diagram</option>
                       <option value="geometry">Geometry Triangle / Measurement Diagram</option>
                     </select>
@@ -3194,6 +3232,188 @@ export default function TeacherPortal() {
                 className="px-4 py-2 rounded-lg bg-[#081B4B] text-white text-xs font-bold"
               >
                 {savingManualScheme ? "Saving..." : "Save Manual Scheme & Open PDF"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* VALUATION FRONT PAGE GENERATOR MODAL */}
+      {valuationModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full p-6 space-y-4 my-6">
+            <div className="flex justify-between items-center border-b pb-3">
+              <div>
+                <h3 className="font-extrabold text-[#081B4B] text-base">
+                  Create Valuation Front Page (First Page Answer Booklet Cover Sheet)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Generate a reusable official Valuation 1st Page with Register No. boxes, Part-B question marks grid &amp; Grand Total.
+                </p>
+              </div>
+              <button type="button" onClick={() => setValuationModal(false)}>
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3 text-xs">
+              <div className="sm:col-span-2">
+                <label className="font-bold text-slate-600 block mb-1">Optional: Auto-Fill From Saved Question Paper</label>
+                <select
+                  value={valForm.paper_id}
+                  onChange={(e) => {
+                    const pid = e.target.value;
+                    const chosen = papers.find((x) => String(x.id) === String(pid));
+                    setValForm((prev) => ({
+                      ...prev,
+                      paper_id: pid,
+                      exam_name: chosen?.exam_name || prev.exam_name,
+                      class_name: chosen?.class_name || prev.class_name,
+                      subject_name: chosen?.subject_name || prev.subject_name,
+                      max_marks: chosen?.total_marks || prev.max_marks,
+                      duration_text: chosen ? `${chosen.duration_minutes} mins` : prev.duration_text,
+                    }));
+                  }}
+                  className="w-full rounded-lg border px-3 py-2 bg-slate-50"
+                >
+                  <option value="">Standalone Blank/Custom Valuation Front Page (Reusable for All Exams)</option>
+                  {papers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      AKQP-{p.id}: {p.title} ({p.class_name} • {p.total_marks}M)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <input
+                placeholder="Sheet Heading (e.g. OFFICIAL EXAMINATION VALUATION SHEET)"
+                value={valForm.title}
+                onChange={(e) => setValForm({ ...valForm, title: e.target.value })}
+                className="sm:col-span-2 rounded-lg border px-3 py-2"
+              />
+              <input
+                placeholder="Examination Name (e.g. Mid-Term / Annual Exam 2026)"
+                value={valForm.exam_name}
+                onChange={(e) => setValForm({ ...valForm, exam_name: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              />
+              <input
+                placeholder="Class / Standard (e.g. UKG (A), Class 10 (A))"
+                value={valForm.class_name}
+                onChange={(e) => setValForm({ ...valForm, class_name: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              />
+              <input
+                placeholder="Subject Name (e.g. Mathematics)"
+                value={valForm.subject_name}
+                onChange={(e) => setValForm({ ...valForm, subject_name: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              />
+              <input
+                placeholder="Subject Code (Optional, e.g. MAT-10)"
+                value={valForm.subject_code}
+                onChange={(e) => setValForm({ ...valForm, subject_code: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              />
+              <input
+                type="date"
+                value={valForm.exam_date}
+                onChange={(e) => setValForm({ ...valForm, exam_date: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              />
+              <input
+                placeholder="Duration (e.g. 3 Hours)"
+                value={valForm.duration_text}
+                onChange={(e) => setValForm({ ...valForm, duration_text: e.target.value })}
+                className="rounded-lg border px-3 py-2"
+              />
+              <div>
+                <label className="font-bold text-slate-600 block mb-0.5">Maximum Marks</label>
+                <input
+                  type="number"
+                  value={valForm.max_marks}
+                  onChange={(e) => setValForm({ ...valForm, max_marks: Number(e.target.value) || 80 })}
+                  className="w-full rounded-lg border px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-0.5">Questions in Valuation Table (Q.1..N)</label>
+                <input
+                  type="number"
+                  min="4"
+                  max="20"
+                  value={valForm.question_rows}
+                  onChange={(e) => setValForm({ ...valForm, question_rows: Number(e.target.value) || 10 })}
+                  className="w-full rounded-lg border px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-0.5">Register No. Boxes</label>
+                <input
+                  type="number"
+                  min="4"
+                  max="16"
+                  value={valForm.register_boxes}
+                  onChange={(e) => setValForm({ ...valForm, register_boxes: Number(e.target.value) || 10 })}
+                  className="w-full rounded-lg border px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="font-bold text-slate-600 block mb-0.5">Valuator Name (Optional)</label>
+                <input
+                  placeholder="Teacher / Valuator Name"
+                  value={valForm.valuator_name}
+                  onChange={(e) => setValForm({ ...valForm, valuator_name: e.target.value })}
+                  className="w-full rounded-lg border px-3 py-2"
+                />
+              </div>
+              <textarea
+                rows={2}
+                placeholder="Instructions for Students & Examiners"
+                value={valForm.instructions}
+                onChange={(e) => setValForm({ ...valForm, instructions: e.target.value })}
+                className="sm:col-span-2 rounded-lg border px-3 py-2"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t">
+              <button
+                type="button"
+                onClick={() => setValuationModal(false)}
+                className="px-4 py-2 rounded-lg border text-xs font-semibold"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={creatingValuation}
+                onClick={async () => {
+                  setCreatingValuation(true);
+                  try {
+                    const res = await api.post(
+                      "/api/teacher/valuation-sheet/pdf",
+                      {
+                        ...valForm,
+                        paper_id: valForm.paper_id ? Number(valForm.paper_id) : null,
+                        max_marks: Number(valForm.max_marks) || 80,
+                        register_boxes: Number(valForm.register_boxes) || 10,
+                        question_rows: Number(valForm.question_rows) || 10,
+                      },
+                      { responseType: "blob" }
+                    );
+                    const url = URL.createObjectURL(new Blob([res.data], { type: "application/pdf" }));
+                    window.open(url, "_blank");
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = "AK_Valuation_Front_Page.pdf";
+                    a.click();
+                    notify("Official Valuation 1st Page PDF generated cleanly!");
+                  } catch (err) {
+                    notify(err.response?.data?.detail || "Could not generate Valuation Front Page PDF.", "error");
+                  } finally {
+                    setCreatingValuation(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-5 py-2 rounded-lg bg-[#081B4B] hover:bg-blue-900 text-white text-xs font-extrabold disabled:opacity-60"
+              >
+                <Download className="w-4 h-4" /> {creatingValuation ? "Generating PDF..." : "Download Valuation 1st Page PDF"}
               </button>
             </div>
           </div>

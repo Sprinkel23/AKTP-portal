@@ -524,7 +524,7 @@ class TeacherAiQuestionPaperRequest(BaseModel):
     duration_minutes: int = Field(60, ge=15, le=240)
     total_marks: float = Field(20, gt=0, le=500)
     watermark_text: Optional[str] = None
-    difficulty_level: str = "HIGH_LEVEL"
+    difficulty_level: str = "SCHOOL_STANDARD"
     chat_prompt: Optional[str] = None
     mcq_count: Optional[int] = Field(None, ge=0, le=50)
     fill_blank_count: Optional[int] = Field(None, ge=0, le=50)
@@ -602,3 +602,21 @@ class StudentCertificateReviewRequest(BaseModel):
     action: str  # APPROVE | REJECT
     reviewer_remarks: Optional[str] = None
     send_notifications: bool = True
+
+
+class ValuationFrontPageRequest(BaseModel):
+    paper_id: Optional[int] = None
+    title: str = "OFFICIAL EXAMINATION VALUATION SHEET"
+    exam_name: str = ""
+    class_name: str = ""
+    subject_name: str = ""
+    subject_code: Optional[str] = None
+    exam_date: Optional[str] = None
+    max_marks: float = Field(100, gt=0)
+    duration_minutes: int = Field(180, gt=0)
+    duration_text: Optional[str] = None
+    num_questions: int = Field(10, ge=4, le=20)
+    question_rows: Optional[int] = None
+    register_boxes: int = Field(10, ge=4, le=16)
+    valuator_name: Optional[str] = None
+    instructions: Optional[str] = None

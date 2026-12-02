@@ -1290,6 +1290,120 @@ def run_verification():
         )
         assert unlocked_pdf.status_code == 200 and unlocked_pdf.content.startswith(b"%PDF")
 
+        # 16. Teacher Valuation Front Page PDF + Exact School-Standard QP + LKG/UKG Activity Paper + Send ALL Affiliated Colleges + 2-Hour Auto-Disappear
+        val_pdf = client.post(
+            "/api/teacher/valuation-sheet/pdf",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "title": "OFFICIAL EXAMINATION VALUATION SHEET",
+                "exam_name": "Annual Valuation Test",
+                "class_name": "Class 10 (A)",
+                "subject_name": "Mathematics",
+                "max_marks": 80,
+                "question_rows": 10,
+                "register_boxes": 10,
+            },
+        )
+        assert val_pdf.status_code == 200 and val_pdf.content.startswith(b"%PDF"), val_pdf.text
+
+        std_draft = client.post(
+            "/api/teacher/question-papers/ai-generate",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "class_id": class10["id"],
+                "subject_id": target_es["subject_id"],
+                "topic": "Quadratic Formula & Discriminant",
+                "syllabus_text": "Nature of roots using discriminant b^2 - 4ac",
+                "difficulty_level": "SCHOOL_STANDARD",
+                "mcq_count": 2,
+                "two_mark_count": 2,
+            },
+        )
+        assert std_draft.status_code == 200 and len(std_draft.json()["questions"]) == 4
+        assert not any("[HOTS]" in (q.get("question_text") or "") for q in std_draft.json()["questions"])
+
+        t_classes = client.get("/api/teacher/classes", headers=auth_header(teacher_auth["access_token"])).json().get("classes") or []
+        lkg_cls = next((c for c in t_classes if "LKG" in c["name"].upper()), None)
+        ukg_cls = next((c for c in t_classes if "UKG" in c["name"].upper()), None)
+        assert lkg_cls is not None and ukg_cls is not None, f"Missing LKG/UKG classes in {t_classes}"
+        ukg_draft = client.post(
+            "/api/teacher/question-papers/ai-generate",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "class_id": ukg_cls["id"],
+                "subject_id": target_es["subject_id"],
+                "topic": "Count Apples, Tracing & Odd One Out",
+                "difficulty_level": "NURSERY_LKG_UKG",
+                "mcq_count": 2,
+                "fill_blank_count": 1,
+                "two_mark_count": 2,
+            },
+        )
+        assert ukg_draft.status_code == 200, ukg_draft.text
+        ukg_qs = ukg_draft.json()["questions"]
+        assert all(q.get("diagram_spec") and q["diagram_spec"].get("kind") in {"trace_pattern", "count_and_circle", "match_pictures", "odd_one_out", "fill_missing"} for q in ukg_qs)
+        ukg_qp = client.post(
+            "/api/teacher/question-papers",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "title": "UKG Fun Activity Worksheet",
+                "class_id": ukg_cls["id"],
+                "subject_id": target_es["subject_id"],
+                "duration_minutes": 45,
+                "total_marks": sum(q["marks"] for q in ukg_qs),
+                "questions": ukg_qs,
+            },
+        )
+        assert ukg_qp.status_code == 200, ukg_qp.text
+        ukg_qp_id = ukg_qp.json()["id"]
+        assert client.get(f"/api/teacher/question-papers/{ukg_qp_id}/pdf", headers=auth_header(teacher_auth["access_token"])).content.startswith(b"%PDF")
+        assert client.delete(f"/api/admin/records/question_paper/{ukg_qp_id}", headers=auth_header(admin_auth["access_token"])).status_code == 200
+
+        # Send QP to ALL Affiliated Colleges at once + Staff & Partner Scheme PDF + 2-Hour Automatic Disappear
+        prt2_res = client.post(
+            "/api/admin/partners",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"college_name": "Tumkur Science Academy", "username": "tumkur_all_test", "phone": "+919900114455"},
+        )
+        assert prt2_res.status_code == 200, prt2_res.text
+        prt2_id = prt2_res.json()["id"]
+        prt2_pwd = prt2_res.json()["partner_password"]
+        all_disp = client.post(
+            f"/api/admin/question-papers/{adm_qp_id}/send-all-colleges",
+            headers=auth_header(admin_auth["access_token"]),
+        )
+        assert all_disp.status_code == 200 and all_disp.json().get("qpds_expires_at_label"), all_disp.text
+        assert len(all_disp.json().get("partner_dispatches", [])) >= 1
+        prt2_pin = next(d["secure_pin"] for d in all_disp.json()["partner_dispatches"] if d["college_name"] == "Tumkur Science Academy")
+        prt2_disp_id = next(d["id"] for d in all_disp.json()["partner_dispatches"] if d["college_name"] == "Tumkur Science Academy")
+
+        assert client.get(f"/api/staff/question-papers/{adm_qp_id}/scheme-pdf?pin={adm_pin}", headers=auth_header(staff_auth["access_token"])).content.startswith(b"%PDF")
+        prt2_auth = login(client, "tumkur_all_test", prt2_pwd, "partner")
+        assert client.get(f"/api/partner/question-papers/{prt2_disp_id}/scheme-pdf?pin={prt2_pin}", headers=auth_header(prt2_auth["access_token"])).content.startswith(b"%PDF")
+
+        # Simulate elapsed 2-hour expiry -> paper & scheme must auto-disappear from Staff & Partner portals (list empty / 410 on access)
+        from app.database import SessionLocal as _ExpSess
+        from app.models import QuestionPaper as _ExpQP, PartnerPaperDispatch as _ExpPPD
+        _db_exp = _ExpSess()
+        try:
+            _exp_past = datetime.utcnow() - timedelta(minutes=5)
+            _db_exp.query(_ExpQP).filter(_ExpQP.id == adm_qp_id).update({"qpds_expires_at": _exp_past})
+            _db_exp.query(_ExpPPD).filter(_ExpPPD.id == prt2_disp_id).update({"expires_at": _exp_past})
+            _db_exp.commit()
+        finally:
+            _db_exp.close()
+
+        stf_after_exp = client.get("/api/staff/question-papers", headers=auth_header(staff_auth["access_token"])).json()
+        assert not any(p["id"] == adm_qp_id for p in stf_after_exp), "Expired QP must disappear from Staff Portal"
+        assert client.get(f"/api/staff/question-papers/{adm_qp_id}/pdf?pin={adm_pin}", headers=auth_header(staff_auth["access_token"])).status_code == 410
+        assert client.get(f"/api/staff/question-papers/{adm_qp_id}/scheme-pdf?pin={adm_pin}", headers=auth_header(staff_auth["access_token"])).status_code == 410
+
+        prt_after_exp = client.get("/api/partner/question-papers", headers=auth_header(prt2_auth["access_token"])).json()
+        assert not any(p["dispatch_id"] == prt2_disp_id for p in prt_after_exp), "Expired QP must disappear from Partner Portal"
+        assert client.get(f"/api/partner/question-papers/{prt2_disp_id}/pdf?pin={prt2_pin}", headers=auth_header(prt2_auth["access_token"])).status_code == 410
+        assert client.get(f"/api/partner/question-papers/{prt2_disp_id}/scheme-pdf?pin={prt2_pin}", headers=auth_header(prt2_auth["access_token"])).status_code == 410
+
+        assert client.delete(f"/api/admin/partners/{prt2_id}?hard_delete=true", headers=auth_header(admin_auth["access_token"])).status_code == 200
         assert client.delete(f"/api/admin/question-papers/{adm_qp_id}", headers=auth_header(admin_auth["access_token"])).status_code == 200
 
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")

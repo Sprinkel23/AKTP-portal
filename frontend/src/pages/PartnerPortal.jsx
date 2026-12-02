@@ -142,6 +142,11 @@ export default function PartnerPortal() {
                             {p.qpds_is_sealed ? `QPDS SEALED UNTIL ${p.qpds_unlock_at_label}` : "QPDS UNLOCKED"}
                           </span>
                         )}
+                        {p.expires_at_label && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 uppercase">
+                            2-Hr Auto-Disappears: {p.expires_at_label}
+                          </span>
+                        )}
                       </div>
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-full">
                         <Clock className="w-3 h-3" /> Sent: {p.sent_at_label}
@@ -175,7 +180,7 @@ export default function PartnerPortal() {
                         className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tracking-widest outline-none focus:border-[#081B4B]"
                       />
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid sm:grid-cols-3 gap-2">
                       <button
                         type="button"
                         onClick={() => handlePreview(p)}
@@ -188,7 +193,30 @@ export default function PartnerPortal() {
                         onClick={() => handleDownloadPdf(p)}
                         className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#081B4B] hover:bg-blue-900 text-white text-xs font-bold shadow-sm"
                       >
-                        <Download className="w-4 h-4" /> Download PDF
+                        <Download className="w-4 h-4" /> Download QP PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const pin = (pinMap[p.dispatch_id] || "").trim();
+                          if (!pin) {
+                            notify("Enter the Secure PIN issued by AK Tuition Admin first.", "error");
+                            return;
+                          }
+                          try {
+                            await openAuthorizedPdf(
+                              `/api/partner/question-papers/${p.dispatch_id}/scheme-pdf?pin=${encodeURIComponent(pin)}`,
+                              `AK_SCHEME_${p.paper_id}_${p.college_name.replace(/[^a-z0-9]/gi, "_")}.pdf`
+                            );
+                            notify(`Answer Sheet for ${p.paper_code} opened cleanly!`);
+                          } catch (e) {
+                            notify(e.parsedMessage || e.response?.data?.detail || "Invalid Secure PIN or 2-hour window expired.", "error");
+                            loadAll();
+                          }
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm"
+                      >
+                        <Download className="w-4 h-4" /> Answer Sheet PDF
                       </button>
                     </div>
                   </div>

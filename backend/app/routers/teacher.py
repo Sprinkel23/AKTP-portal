@@ -57,6 +57,7 @@ from app.schemas import (
     TeacherFeeCollectRequest,
     TeacherSalaryRequestCreate,
     TeacherStudentCreate,
+    ValuationFrontPageRequest,
 )
 from app.security import create_signed_payload, hash_password, log_audit, require_roles
 from app.services.helpers import (
@@ -80,7 +81,7 @@ from app.services.notifications import (
     gateway_status_summary,
     send_notification,
 )
-from app.services.pdf_generator import generate_answer_scheme_pdf, generate_branded_table_pdf, generate_fee_receipt_pdf, generate_overall_result_sheet_pdf, generate_question_paper_pdf, generate_salary_slip_pdf, result_division
+from app.services.pdf_generator import generate_answer_scheme_pdf, generate_branded_table_pdf, generate_fee_receipt_pdf, generate_overall_result_sheet_pdf, generate_question_paper_pdf, generate_salary_slip_pdf, generate_valuation_front_page_pdf, result_division
 
 router = APIRouter(
     prefix="/api/teacher",
@@ -1417,6 +1418,95 @@ def _build_primary_diagram_question(idx: int, qt: str, mk: float, subject_name: 
     }
 
 
+def _build_nursery_activity_question(idx: int, qt: str, mk: float, subject_name: str, concept: str) -> dict:
+    """Picture & activity-based visual presets tailored for Nursery / LKG / UKG students."""
+    presets = [
+        {
+            "question_text": "Trace the dotted standing & sleeping pattern lines neatly with your pencil/crayon:",
+            "diagram_spec": {"kind": "trace_pattern", "pattern": "zigzag", "label": "Trace from left to right"},
+            "correct_answer": "Completed neat pencil tracing along dotted strokes.",
+            "explanation": "Fine-motor tracing readiness activity.",
+            "options": [
+                {"option_label": "A", "option_text": "Zigzag line", "is_correct": True},
+                {"option_label": "B", "option_text": "Circle", "is_correct": False},
+                {"option_label": "C", "option_text": "Square", "is_correct": False},
+                {"option_label": "D", "option_text": "None", "is_correct": False},
+            ],
+        },
+        {
+            "question_text": "Count the apples in the picture and circle/choose the correct number:",
+            "diagram_spec": {"kind": "count_and_circle", "shape": "apple", "count": 4, "choices": [2, 4, 5, 6]},
+            "correct_answer": "4",
+            "explanation": "There are 4 apples in the picture box.",
+            "options": [
+                {"option_label": "A", "option_text": "2", "is_correct": False},
+                {"option_label": "B", "option_text": "4", "is_correct": True},
+                {"option_label": "C", "option_text": "5", "is_correct": False},
+                {"option_label": "D", "option_text": "6", "is_correct": False},
+            ],
+        },
+        {
+            "question_text": f"Picture Matching Activity ({concept}): Match each picture on the left with its matching shape/pair on the right:",
+            "diagram_spec": {
+                "kind": "match_pictures",
+                "pairs": [
+                    {"left_shape": "circle", "left_label": "Sun / Ball", "right_label": "A", "right_text": "Round Circle"},
+                    {"left_shape": "triangle", "left_label": "Cap / Roof", "right_label": "B", "right_text": "3-Side Triangle"},
+                    {"left_shape": "star", "left_label": "Night Star", "right_label": "C", "right_text": "5-Point Star"},
+                ],
+            },
+            "correct_answer": "1 -> Circle, 2 -> Triangle, 3 -> Star",
+            "explanation": "Visual shape & object recognition activity.",
+            "options": [
+                {"option_label": "A", "option_text": "1-Circle, 2-Triangle, 3-Star", "is_correct": True},
+                {"option_label": "B", "option_text": "1-Star, 2-Circle, 3-Triangle", "is_correct": False},
+                {"option_label": "C", "option_text": "1-Triangle, 2-Star, 3-Circle", "is_correct": False},
+                {"option_label": "D", "option_text": "All same", "is_correct": False},
+            ],
+        },
+        {
+            "question_text": "Look carefully at all 4 pictures below. Spot and circle the ODD ONE OUT:",
+            "diagram_spec": {"kind": "odd_one_out", "shapes": ["star", "star", "circle", "star"], "labels": ["1", "2", "3", "4"]},
+            "correct_answer": "3 (Circle is different from the 3 stars)",
+            "explanation": "Items 1, 2 and 4 are Stars; Item 3 is a Circle.",
+            "options": [
+                {"option_label": "A", "option_text": "1", "is_correct": False},
+                {"option_label": "B", "option_text": "2", "is_correct": False},
+                {"option_label": "C", "option_text": "3", "is_correct": True},
+                {"option_label": "D", "option_text": "4", "is_correct": False},
+            ],
+        },
+        {
+            "question_text": f"Fill in the missing letter/number in the train bogie cards ({concept}):",
+            "diagram_spec": {"kind": "fill_missing", "items": ["A", "B", "?", "D", "?"], "title": "Complete the Train Sequence"},
+            "correct_answer": "C, E",
+            "explanation": "Sequence order: A, B, C, D, E.",
+            "options": [
+                {"option_label": "A", "option_text": "C and E", "is_correct": True},
+                {"option_label": "B", "option_text": "F and G", "is_correct": False},
+                {"option_label": "C", "option_text": "B and D", "is_correct": False},
+                {"option_label": "D", "option_text": "X and Y", "is_correct": False},
+            ],
+        },
+    ]
+    p = presets[(idx - 1) % len(presets)]
+    return {
+        "question_type": qt,
+        "question_text": p["question_text"] if qt != "FILL_IN_BLANK" else p["question_text"] + " (Write: ________)",
+        "marks": float(mk),
+        "options": p["options"] if qt == "MCQ" else [],
+        "match_pairs": [
+            {"left": "1. Ball / Sun (Picture)", "right": "Round Circle"},
+            {"left": "2. Party Hat (Picture)", "right": "Triangle"},
+            {"left": "3. Gift Box (Picture)", "right": "Square"},
+            {"left": "4. Twinkle Star (Picture)", "right": "Star"},
+        ] if qt == "MATCH_FOLLOWING" else [],
+        "diagram_spec": p["diagram_spec"],
+        "correct_answer": p["correct_answer"],
+        "explanation": p["explanation"],
+    }
+
+
 def _build_syllabus_fallback_questions(
     subject_name: str,
     class_name: str,
@@ -1426,7 +1516,7 @@ def _build_syllabus_fallback_questions(
     total_marks: float,
     explicit_specs: Optional[list[tuple[str, float]]] = None,
     grade_level: Optional[int] = None,
-    difficulty_level: str = "HIGH_LEVEL",
+    difficulty_level: str = "SCHOOL_STANDARD",
 ) -> list[dict]:
     raw_lines = [
         ln.strip("•-*0123456789. \t")
@@ -1457,16 +1547,28 @@ def _build_syllabus_fallback_questions(
                 ("FIVE_MARK", 5), ("FIVE_MARK", 5),
             ]
 
-    is_primary_visual = bool(
-        (grade_level is not None and grade_level <= 2)
-        or difficulty_level.upper() == "PRIMARY_VISUAL"
-        or any(tok in class_name.lower() for tok in ("class 1", "class 2", "1st", "2nd"))
+    diff = (difficulty_level or "SCHOOL_STANDARD").strip().upper()
+    is_nursery_activity = bool(
+        (grade_level is not None and grade_level <= 0)
+        or diff == "NURSERY_LKG_UKG"
+        or any(tok in class_name.lower() for tok in ("lkg", "ukg", "nursery"))
     )
-    is_high_level = difficulty_level.upper() == "HIGH_LEVEL" and not is_primary_visual
+    is_primary_visual = bool(
+        (not is_nursery_activity)
+        and (
+            (grade_level is not None and grade_level <= 2)
+            or diff == "PRIMARY_VISUAL"
+            or any(tok in class_name.lower() for tok in ("class 1", "class 2", "1st", "2nd"))
+        )
+    )
+    is_high_level = diff == "HIGH_LEVEL" and not is_primary_visual and not is_nursery_activity
 
     qs = []
     for i, (qt, mk) in enumerate(specs, start=1):
         concept = _c(i - 1)
+        if is_nursery_activity:
+            qs.append(_build_nursery_activity_question(i, qt, mk, subject_name, concept))
+            continue
         if is_primary_visual and (i <= 5 or qt in {"MCQ", "FILL_IN_BLANK", "ONE_MARK", "TWO_MARK"}):
             qs.append(_build_primary_diagram_question(i, qt, mk, subject_name, concept))
             continue
@@ -1476,13 +1578,13 @@ def _build_syllabus_fallback_questions(
                 "question_text": (
                     f"[HOTS] A system governed by '{concept}' undergoes a two-fold change in {subject_name}. Which analytical conclusion holds true?"
                     if is_high_level
-                    else f"Which of the following statements best describes the fundamental principle of '{concept}' in {subject_name}?"
+                    else f"Choose the correct option regarding '{concept}' in {subject_name} ({topic}):"
                 ),
                 "marks": float(mk),
                 "options": [
-                    {"option_label": "A", "option_text": f"Core analytical relationship & verified condition of {concept}", "is_correct": True},
-                    {"option_label": "B", "option_text": f"Linear approximation invalid outside {concept}", "is_correct": False},
-                    {"option_label": "C", "option_text": f"Inverse assumption contradictory to {concept}", "is_correct": False},
+                    {"option_label": "A", "option_text": f"Standard textbook rule / key property of {concept}", "is_correct": True},
+                    {"option_label": "B", "option_text": f"Unrelated approximation not valid for {concept}", "is_correct": False},
+                    {"option_label": "C", "option_text": f"Opposite condition contradictory to {concept}", "is_correct": False},
                     {"option_label": "D", "option_text": "None of the above", "is_correct": False},
                 ],
                 "match_pairs": [],
@@ -1681,28 +1783,56 @@ def _generate_ai_qp_draft_impl(payload: TeacherAiQuestionPaperRequest, db: Sessi
         effective_total,
         explicit_specs=explicit_specs,
         grade_level=cls.grade_level,
-        difficulty_level=payload.difficulty_level or "HIGH_LEVEL",
+        difficulty_level=payload.difficulty_level or "SCHOOL_STANDARD",
     )
 
     settings = get_or_create_settings(db)
     api_key = getattr(settings, "gemini_api_key", None) or GEMINI_API_KEY
     title = (payload.title or f"{subj.name} — {payload.topic}").strip()
 
-    is_primary_cls = bool(cls.grade_level <= 2 or (payload.difficulty_level or "").upper() == "PRIMARY_VISUAL")
-    diagram_prompt_note = (
-        "- IMPORTANT FOR 1ST/2ND STANDARD: Include visual 'diagram_spec' JSON on at least 50% of questions so young students see diagrams (not only text!). "
-        'Allowed diagram_spec formats: {"kind":"count_shapes","shape":"star|circle|triangle|square","left_count":4,"right_count":3,"operator":"+"}, '
-        '{"kind":"identify_shapes","shapes":["circle","triangle","square","rectangle"]}, '
-        '{"kind":"clock","hour":3,"minute":0}, {"kind":"number_line","start":0,"end":10,"jump_from":2,"jump_to":7}, '
-        '{"kind":"fractions","total_parts":4,"shaded_parts":3}.\n'
-        if is_primary_cls
-        else '- Optional visual diagram_spec where geometric figure helps: {"kind":"geometry","shape":"right_triangle","labels":["Height = 3 cm","Base = 4 cm","Hypotenuse = ?"]}.\n'
+    diff = (payload.difficulty_level or "SCHOOL_STANDARD").strip().upper()
+    is_nursery_cls = bool(
+        cls.grade_level <= 0
+        or diff == "NURSERY_LKG_UKG"
+        or any(tok in cls.name.lower() for tok in ("lkg", "ukg", "nursery"))
     )
-    level_note = (
-        "- Rigor & Difficulty: HIGH-LEVEL Board / Olympiad / HOTS analytical & multi-step application questions (avoid trivial one-word recall in subjective sections).\n"
-        if (payload.difficulty_level or "HIGH_LEVEL").upper() == "HIGH_LEVEL" and not is_primary_cls
-        else f"- Difficulty Mode: {payload.difficulty_level}.\n"
+    is_primary_cls = bool(
+        (not is_nursery_cls)
+        and (cls.grade_level <= 2 or diff == "PRIMARY_VISUAL" or any(tok in cls.name.lower() for tok in ("class 1", "class 2", "1st", "2nd")))
     )
+    if is_nursery_cls:
+        diagram_prompt_note = (
+            "- IMPORTANT FOR NURSERY / LKG / UKG ACTIVITY PAPER: Almost every question MUST include a visual 'diagram_spec' JSON (picture & activity-based — very short toddler-friendly prompts, NO long text paragraphs!). "
+            'Allowed diagram_spec formats: '
+            '{"kind":"count_and_circle","shape":"apple|star|circle","count":4,"choices":[2,4,5,6]}, '
+            '{"kind":"trace_pattern","pattern":"zigzag|waves|loops","label":"Trace neatly"}, '
+            '{"kind":"match_pictures","pairs":[{"left_shape":"circle","left_label":"Sun","right_label":"A","right_text":"Round Circle"}]}, '
+            '{"kind":"odd_one_out","shapes":["star","star","circle","star"],"labels":["1","2","3","4"]}, '
+            '{"kind":"fill_missing","items":["A","B","?","D","?"],"title":"Complete the Train Sequence"}.\n'
+        )
+    elif is_primary_cls:
+        diagram_prompt_note = (
+            "- IMPORTANT FOR 1ST/2ND STANDARD: Include visual 'diagram_spec' JSON on at least 50% of questions so young students see diagrams (not only text!). "
+            'Allowed diagram_spec formats: {"kind":"count_shapes","shape":"star|circle|triangle|square","left_count":4,"right_count":3,"operator":"+"}, '
+            '{"kind":"identify_shapes","shapes":["circle","triangle","square","rectangle"]}, '
+            '{"kind":"clock","hour":3,"minute":0}, {"kind":"number_line","start":0,"end":10,"jump_from":2,"jump_to":7}, '
+            '{"kind":"fractions","total_parts":4,"shaded_parts":3}.\n'
+        )
+    else:
+        diagram_prompt_note = '- Optional visual diagram_spec where geometric figure helps: {"kind":"geometry","shape":"right_triangle","labels":["Height = 3 cm","Base = 4 cm","Hypotenuse = ?"]}.\n'
+
+    if is_nursery_cls or diff == "NURSERY_LKG_UKG":
+        level_note = "- Paper Version: NURSERY / LKG / UKG Picture & Activity-Based Worksheet (simple fun tasks: count & circle, trace patterns, match pictures, odd-one-out, fill missing letters/numbers).\n"
+    elif diff == "PRIMARY_VISUAL" or is_primary_cls:
+        level_note = "- Paper Version: Class 1 & 2 Visual Diagram-Based Primary Exam Paper.\n"
+    elif diff == "BOARD_EXAM":
+        level_note = "- Paper Version: EXACT BOARD EXAM PATTERN matching the pasted syllabus/topics word-for-word in board difficulty (clear standard questions; do NOT inject unsolicited Olympiad riddles).\n"
+    elif diff == "HIGH_LEVEL":
+        level_note = "- Paper Version: HIGH-LEVEL Board / Olympiad / HOTS analytical & multi-step application questions.\n"
+    else:
+        level_note = (
+            "- Paper Version: EXACT SCHOOL STANDARD (TEXTBOOK-FAITHFUL) VERSION. Strictly follow the exact topics/questions/notes pasted by the teacher without inflating difficulty into Olympiad/HOTS tricks.\n"
+        )
     chat_note = f"- Teacher Chat Instruction: {payload.chat_prompt.strip()}\n" if (payload.chat_prompt or "").strip() else ""
 
     blueprint_desc = ""
@@ -2894,3 +3024,61 @@ def teacher_send_chat_message(
     db.commit()
     db.refresh(row)
     return _serialize_chat_msg(row)
+
+
+@router.post("/valuation-sheet/pdf")
+def teacher_generate_valuation_front_page_pdf(
+    payload: ValuationFrontPageRequest,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    settings = get_or_create_settings(db)
+    class_name = (payload.class_name or "").strip()
+    subject_name = (payload.subject_name or "").strip()
+    exam_name = (payload.exam_name or "").strip()
+    subject_code = (payload.subject_code or "").strip() or None
+    max_marks = float(payload.max_marks or 80)
+    dur_mins = int(payload.duration_minutes or 180)
+    num_q = int(payload.question_rows or payload.num_questions or 10)
+
+    if payload.paper_id:
+        qp = db.query(QuestionPaper).filter(QuestionPaper.id == payload.paper_id, QuestionPaper.teacher_id == t.id).first()
+        if not qp:
+            raise HTTPException(status_code=404, detail="Question paper not found.")
+        if not exam_name:
+            exam_name = qp.examination.name if qp.examination else qp.title
+        if not class_name and qp.school_class:
+            class_name = f"{qp.school_class.name} ({qp.school_class.section})"
+        if not subject_name and qp.subject:
+            subject_name = qp.subject.name
+        if not subject_code and qp.subject and qp.subject.code:
+            subject_code = qp.subject.code
+        max_marks = float(qp.total_marks or max_marks)
+        if qp.duration_minutes:
+            dur_mins = int(qp.duration_minutes)
+
+    pdf_bytes = generate_valuation_front_page_pdf(
+        tuition_name=settings.tuition_name or "AK TUITION",
+        tagline=settings.tagline or "Learn • Practise • Achieve",
+        logo_path=settings.logo_path,
+        title=payload.title or "OFFICIAL EXAMINATION VALUATION SHEET",
+        exam_name=exam_name or "Annual Examination",
+        class_name=class_name or "Class / Batch",
+        subject_name=subject_name or "Subject",
+        subject_code=subject_code,
+        exam_date_str=payload.exam_date or "",
+        max_marks=max_marks,
+        duration_minutes=dur_mins,
+        num_questions=num_q,
+        instructions=payload.instructions or "Check all answers carefully. Transfer every mark to the front sheet accurately.",
+        director_name=settings.director_name or "Controller of Examinations",
+        director_designation=settings.director_designation or "Controller of Examinations, AK Tuition",
+        signature_path=settings.director_signature_path,
+    )
+    safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", (exam_name or subject_name or "Valuation_Front_Page")).strip("_") or "Valuation_Front_Page"
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="Valuation_Front_Page_{safe_name}.pdf"'},
+    )

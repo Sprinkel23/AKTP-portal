@@ -1306,6 +1306,31 @@ export default function AdminPortal() {
             </div>
           )}
 
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-teal-900 to-[#081B4B] text-white rounded-2xl p-4 shadow-sm">
+            <div className="text-xs">
+              <div className="font-extrabold text-sm">Broadcast All Affiliated Colleges &amp; 2-Hour Confidentiality Auto-Disappear</div>
+              <p className="text-teal-100 mt-0.5">
+                Sending any confidential Question Paper &amp; Answer Sheet automatically sets a 2-hour download window in Staff &amp; Partner portals.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!window.confirm("Send ALL current Question Papers & Answer Sheets to ALL active Affiliated Colleges & Staff at once? (Each expires cleanly after 2 hours.)")) return;
+                try {
+                  const res = await api.post("/api/admin/question-papers/send-all-colleges-batch");
+                  notify(res.data.message);
+                  loadAll();
+                } catch (err) {
+                  notify(err.response?.data?.detail || "Batch dispatch failed.", "error");
+                }
+              }}
+              className="px-4 py-2.5 rounded-xl bg-[#C9A227] hover:bg-amber-400 text-[#081B4B] text-xs font-extrabold shrink-0 shadow"
+            >
+              Send ALL QPs to ALL Affiliated Colleges at Once
+            </button>
+          </div>
+
           <div className="grid sm:grid-cols-2 gap-4">
             {adminPapers.map((p) => (
               <div key={p.id} className="bg-white rounded-2xl p-5 shadow-sm border flex flex-col justify-between gap-3">
@@ -1319,6 +1344,11 @@ export default function AdminPortal() {
                       {p.qpds_unlock_at_label && (
                         <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${p.qpds_is_sealed ? "bg-red-100 text-red-800" : "bg-blue-100 text-navy-900"}`}>
                           {p.qpds_is_sealed ? `SEALED UNTIL ${p.qpds_unlock_at_label}` : `UNLOCKED ${p.qpds_unlock_at_label}`}
+                        </span>
+                      )}
+                      {p.qpds_expires_at_label && (
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${p.qpds_is_expired ? "bg-red-100 text-red-700 border border-red-300" : "bg-teal-50 text-teal-800 border border-teal-200"}`}>
+                          {p.qpds_is_expired ? "EXPIRED (AUTO-HIDDEN)" : `AUTO-HIDES: ${p.qpds_expires_at_label}`}
                         </span>
                       )}
                     </div>
@@ -1579,8 +1609,32 @@ export default function AdminPortal() {
 
                   {/* Separate Download & Secure PIN for Another College / External Tuition */}
                   <div className="pt-2.5 mt-2 border-t border-slate-200 space-y-2">
-                    <div className="text-[11px] font-bold text-navy-900">
-                      Separate Download for Another College / External Tuition
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-navy-900">
+                        Send to Affiliated Colleges / External Tuitions (Auto-Disappears in 2 Hrs)
+                      </span>
+                      <button
+                        type="button"
+                        disabled={partnerAccounts.length === 0}
+                        onClick={async () => {
+                          try {
+                            const res = await api.post(`/api/admin/question-papers/${p.id}/send-all-colleges`);
+                            notify(res.data.message);
+                            setQpGroupResult({
+                              id: p.id,
+                              staff_download_pin: res.data.staff_download_pin,
+                              whatsapp_group_share_url: res.data.whatsapp_group_share_url,
+                              group_message_text: res.data.message,
+                            });
+                            loadAll();
+                          } catch (err) {
+                            notify(err.response?.data?.detail || "Send to all affiliated colleges failed.", "error");
+                          }
+                        }}
+                        className="px-3 py-1.5 rounded-lg bg-gradient-to-r from-teal-700 to-[#081B4B] hover:opacity-95 text-white text-[11px] font-extrabold disabled:opacity-50"
+                      >
+                        {p.qpds_is_expired ? "Re-Send to ALL Colleges (Fresh 2 Hrs)" : "Send QP to ALL Affiliated Colleges at Once"}
+                      </button>
                     </div>
                     <div className="flex flex-wrap gap-2">
                       <select

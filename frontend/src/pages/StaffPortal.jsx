@@ -958,6 +958,11 @@ export default function StaffPortal() {
                             {p.qpds_is_sealed ? `QPDS SEALED UNTIL ${p.qpds_unlock_at_label}` : `QPDS UNLOCKED`}
                           </span>
                         )}
+                        {p.qpds_expires_at_label && (
+                          <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900 uppercase">
+                            2-Hr Window: Auto-Disappears {p.qpds_expires_at_label}
+                          </span>
+                        )}
                       </div>
                       <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
                         <Clock className="w-3.5 h-3.5" /> Approved: {p.approved_at_label || p.submitted_at_label}
@@ -1020,12 +1025,35 @@ export default function StaffPortal() {
                             notify(`Question paper AKQP-${p.id} opened cleanly!`);
                             loadAll();
                           } catch (err) {
-                            notify(err.parsedMessage || err.response?.data?.detail || "Invalid Secure PIN or download failed.", "error");
+                            notify(err.parsedMessage || err.response?.data?.detail || "Invalid Secure PIN or expired.", "error");
+                            loadAll();
                           }
                         }}
                         className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-red-800 hover:bg-red-900 text-white text-xs font-bold"
                       >
-                        <Download className="w-4 h-4" /> Verify PIN &amp; Open PDF
+                        <Download className="w-4 h-4" /> Open Confidential QP PDF
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!enteredPin.trim()) {
+                            notify("Enter the 6-digit Secure PIN issued by Administrator first.", "error");
+                            return;
+                          }
+                          try {
+                            await openAuthorizedPdf(
+                              `/api/staff/question-papers/${p.id}/scheme-pdf?pin=${encodeURIComponent(enteredPin.trim())}`,
+                              `AK_CONFIDENTIAL_SCHEME_${p.id}.pdf`
+                            );
+                            notify(`Answer Sheet / Scheme AKQP-${p.id} opened cleanly!`);
+                          } catch (err) {
+                            notify(err.parsedMessage || err.response?.data?.detail || "Invalid Secure PIN or expired.", "error");
+                            loadAll();
+                          }
+                        }}
+                        className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"
+                      >
+                        <Download className="w-4 h-4" /> Open Answer Sheet / Scheme PDF
                       </button>
                     </div>
                   </div>

@@ -20,7 +20,7 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
   const [autoTopic, setAutoTopic] = useState("");
   const [autoChapters, setAutoChapters] = useState("");
   const [autoSyllabus, setAutoSyllabus] = useState("");
-  const [autoDifficulty, setAutoDifficulty] = useState("HIGH_LEVEL");
+  const [autoDifficulty, setAutoDifficulty] = useState("SCHOOL_STANDARD");
   const [autoChatPrompt, setAutoChatPrompt] = useState("");
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiGenMode, setAiGenMode] = useState("");
@@ -388,9 +388,11 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
                 onChange={(e) => setAutoDifficulty(e.target.value)}
                 className="rounded-lg border px-3 py-2 bg-white font-semibold text-navy-900"
               >
-                <option value="HIGH_LEVEL">High-Level Board / HOTS / Olympiad Paper</option>
+                <option value="SCHOOL_STANDARD">Exact School Standard Version (Matches Pasted Topic/Notes)</option>
+                <option value="NURSERY_LKG_UKG">UKG / LKG / Nursery Picture &amp; Activity-Based Paper</option>
                 <option value="PRIMARY_VISUAL">1st / 2nd Std Visual Diagram &amp; Activity Paper</option>
-                <option value="STANDARD">Standard Curriculum Paper</option>
+                <option value="BOARD_EXAM">Board Exam Standard Pattern Paper</option>
+                <option value="HIGH_LEVEL">High-Level Board / HOTS / Olympiad Paper</option>
               </select>
               <input
                 placeholder="Chat Prompt to Gemini (e.g. Add clock & counting diagrams)"
@@ -529,7 +531,7 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
                   </div>
                 )}
                 <div className="flex flex-wrap items-center gap-2 bg-white rounded border px-2.5 py-1.5 text-xs">
-                  <span className="font-bold text-navy-900 text-[11px]">Diagram (1st/2nd Std &amp; Geometry):</span>
+                  <span className="font-bold text-navy-900 text-[11px]">Diagram / UKG-LKG Activity Preset:</span>
                   <select
                     value={q.diagram_spec?.kind || ""}
                     onChange={(e) => {
@@ -541,6 +543,11 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
                         number_line: { kind: "number_line", start: 0, end: 10, jump_from: 2, jump_to: 7 },
                         fractions: { kind: "fractions", total_parts: 4, shaded_parts: 3 },
                         geometry: { kind: "geometry", shape: "right_triangle", labels: ["Height = 3 cm", "Base = 4 cm", "Hypotenuse = ?"] },
+                        trace_pattern: { kind: "trace_pattern", pattern: "zigzag", label: "Trace from left to right" },
+                        count_and_circle: { kind: "count_and_circle", shape: "apple", count: 4, choices: [2, 4, 5, 6] },
+                        match_pictures: { kind: "match_pictures", pairs: [{ left_shape: "circle", left_label: "Ball", right_label: "A", right_text: "Circle" }, { left_shape: "triangle", left_label: "Cap", right_label: "B", right_text: "Triangle" }, { left_shape: "star", left_label: "Star", right_label: "C", right_text: "Star" }] },
+                        odd_one_out: { kind: "odd_one_out", shapes: ["star", "star", "circle", "star"], labels: ["1", "2", "3", "4"] },
+                        fill_missing: { kind: "fill_missing", items: ["A", "B", "?", "D", "?"], title: "Complete the Train Sequence" },
                       };
                       const next = [...qpForm.questions];
                       next[qIdx].diagram_spec = val ? presets[val] : null;
@@ -549,10 +556,15 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
                     className="rounded border px-2 py-1 text-xs bg-slate-50"
                   >
                     <option value="">No Diagram</option>
-                    <option value="count_shapes">Picture Counting &amp; Add (Stars/Shapes)</option>
-                    <option value="identify_shapes">Identify Shapes (Circle/Triangle/Square)</option>
-                    <option value="clock">Analog Clock Reading</option>
-                    <option value="number_line">Number Line Jump</option>
+                    <option value="count_and_circle">UKG/LKG: Count Objects &amp; Circle Number</option>
+                    <option value="trace_pattern">UKG/LKG: Trace Dotted Lines Activity</option>
+                    <option value="match_pictures">UKG/LKG: Match Picture to Shape</option>
+                    <option value="odd_one_out">UKG/LKG: Spot the Odd One Out</option>
+                    <option value="fill_missing">UKG/LKG: Fill Missing Letter / Number Train</option>
+                    <option value="count_shapes">Class 1/2: Picture Counting &amp; Add (Stars/Shapes)</option>
+                    <option value="identify_shapes">Class 1/2: Identify Shapes (Circle/Triangle/Square)</option>
+                    <option value="clock">Class 1/2: Analog Clock Reading</option>
+                    <option value="number_line">Class 1/2: Number Line Jump</option>
                     <option value="fractions">Shaded Fraction Strip</option>
                     <option value="geometry">Geometry Triangle Diagram</option>
                   </select>

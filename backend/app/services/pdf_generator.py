@@ -1125,6 +1125,58 @@ def _build_question_diagram_drawing(spec: Optional[dict]) -> Optional[Drawing]:
         d.add(String(118, 16, str(labels[2] if len(labels) > 2 else ""), fontName="Helvetica-Bold", fontSize=8, fillColor=MAROON))
         return d
 
+    if kind == "match_pictures":
+        left_sh = spec.get("left_shapes") or ["circle", "star", "triangle"]
+        right_lbls = spec.get("right_labels") or ["Star", "Triangle", "Circle"]
+        cols = ["#2563EB", "#F59E0B", "#EA580C"]
+        for i, sh in enumerate(left_sh[:3]):
+            ry = 50 - i * 19
+            _draw_shape_token(d, str(sh), 36, ry, 7, cols[i % len(cols)])
+            d.add(Circle(54, ry, 2, fillColor=NAVY))
+            lbl = right_lbls[i] if i < len(right_lbls) else ""
+            d.add(Circle(164, ry, 2, fillColor=NAVY))
+            d.add(String(172, ry - 3, str(lbl), fontName="Helvetica-Bold", fontSize=8.5, fillColor=NAVY))
+        return d
+
+    if kind == "count_and_circle":
+        cnt = max(1, min(9, int(spec.get("count", 5) or 5)))
+        sh = str(spec.get("shape", "apple"))
+        col = str(spec.get("color", "#DC2626"))
+        for i in range(cnt):
+            r_y = 46 if (i < 5 and cnt > 5) else (22 if cnt > 5 else 34)
+            c_i = i % 5 if cnt > 5 else i
+            _draw_shape_token(d, sh, 22 + c_i * 25, r_y, 7.5, col)
+        d.add(Rect(172, 16, 48, 36, fillColor=colors.white, strokeColor=NAVY, strokeWidth=1.2))
+        d.add(String(178, 55, "Write Count:", fontName="Helvetica-Bold", fontSize=7, fillColor=NAVY))
+        return d
+
+    if kind == "trace_pattern":
+        tokens = spec.get("tokens") or ["A", "B", "C", "1", "2"]
+        d.add(String(14, 52, "Trace & Write Below (UKG / LKG Activity):", fontName="Helvetica-Bold", fontSize=7.5, fillColor=NAVY))
+        for i, tok in enumerate(tokens[:5]):
+            bx = 16 + i * 42
+            d.add(Rect(bx, 12, 34, 34, fillColor=colors.white, strokeColor=colors.HexColor("#94A3B8"), strokeWidth=0.8))
+            d.add(String(bx + 11, 22, str(tok), fontName="Helvetica-Bold", fontSize=16, fillColor=colors.HexColor("#CBD5E1")))
+        return d
+
+    if kind == "odd_one_out":
+        items = spec.get("items") or ["circle", "circle", "star", "circle"]
+        for i, sh in enumerate(items[:4]):
+            cx = 34 + i * 54
+            _draw_shape_token(d, str(sh), cx, 36, 10, "#2563EB" if sh == "circle" else "#F59E0B")
+            d.add(String(cx - 5, 10, f"({chr(65 + i)})", fontName="Helvetica-Bold", fontSize=8, fillColor=NAVY))
+        return d
+
+    if kind == "fill_missing":
+        seq = spec.get("sequence") or ["1", "___", "3", "___", "5"]
+        for i, val in enumerate(seq[:5]):
+            cx = 28 + i * 45
+            d.add(Circle(cx, 35, 14, fillColor=GOLD_LIGHT if "_" in str(val) else LIGHT_BLUE, strokeColor=NAVY, strokeWidth=1.1))
+            d.add(String(cx - (5 if len(str(val)) > 1 else 3), 31, str(val), fontName="Helvetica-Bold", fontSize=9.5, fillColor=NAVY))
+            if i < len(seq[:5]) - 1:
+                d.add(Line(cx + 14, 35, cx + 31, 35, strokeColor=NAVY, strokeWidth=1.0))
+        return d
+
     return None
 
 
@@ -2053,4 +2105,205 @@ def generate_official_circular_pdf(
 
     c.showPage()
     c.save()
+    return buf.getvalue()
+
+
+def generate_valuation_front_page_pdf(
+    *,
+    tuition_name: str = "AK TUITION",
+    tagline: str = "Learn • Practise • Achieve",
+    logo_path: Optional[str] = None,
+    title: str = "OFFICIAL EXAMINATION VALUATION SHEET",
+    exam_name: str = "",
+    class_name: str = "",
+    subject_name: str = "",
+    subject_code: Optional[str] = None,
+    exam_date_str: str = "",
+    max_marks: float = 100,
+    duration_minutes: int = 180,
+    num_questions: int = 10,
+    instructions: Optional[str] = None,
+    director_name: str = "G. Akash, B.E.",
+    director_designation: str = "Controller of Examinations, AK Tuition",
+    signature_path: Optional[str] = None,
+) -> bytes:
+    """Generate a universal First Page of Answer Script Valuation Booklet PDF (Page 1 Valuation Cover Sheet)."""
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=A4,
+        leftMargin=14 * mm,
+        rightMargin=14 * mm,
+        topMargin=12 * mm,
+        bottomMargin=12 * mm,
+    )
+    styles = getSampleStyleSheet()
+    avail_w = A4[0] - 28 * mm
+
+    kicker_s = ParagraphStyle("ValKick", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=8.5, textColor=GOLD, alignment=TA_CENTER)
+    head_s = ParagraphStyle("ValHead", parent=styles["Normal"], fontName="Times-Bold", fontSize=15, leading=18, textColor=colors.white, alignment=TA_CENTER)
+    sub_s = ParagraphStyle("ValSub", parent=styles["Normal"], fontName="Helvetica", fontSize=8.5, textColor=colors.HexColor("#E2E8F0"), alignment=TA_CENTER)
+    lbl_s = ParagraphStyle("ValLbl", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=8.5, textColor=NAVY)
+    val_s = ParagraphStyle("ValVal", parent=styles["Normal"], fontName="Times-Bold", fontSize=9.5, textColor=colors.black)
+    hdr_c = ParagraphStyle("ValHdrC", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=8, textColor=colors.white, alignment=TA_CENTER)
+    cell_c = ParagraphStyle("ValCellC", parent=styles["Normal"], fontName="Helvetica-Bold", fontSize=8.5, textColor=SLATE, alignment=TA_CENTER)
+
+    resolved_logo = resolve_logo_path(logo_path)
+    seal_img = RLImage(str(DEFAULT_SEAL_PATH), width=22 * mm, height=15 * mm) if DEFAULT_SEAL_PATH.exists() else ""
+    logo_img = RLImage(str(resolved_logo), width=17 * mm, height=17 * mm) if resolved_logo else ""
+
+    story = []
+    banner_mid = [
+        Paragraph(f"{tuition_name.upper()} — {tagline.upper()}", kicker_s),
+        Paragraph(f"<b>{title}</b>", head_s),
+        Paragraph("ANSWER BOOKLET FACING PAGE • PART A (STUDENT) &amp; PART B (VALUATOR MARKS GRID)", sub_s),
+    ]
+    if logo_img and seal_img:
+        top_tbl = Table([[logo_img, banner_mid, seal_img]], colWidths=[21 * mm, avail_w - 47 * mm, 26 * mm])
+    elif logo_img:
+        top_tbl = Table([[logo_img, banner_mid]], colWidths=[21 * mm, avail_w - 21 * mm])
+    else:
+        top_tbl = Table([[banner_mid]], colWidths=[avail_w])
+    top_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), NAVY),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ALIGN", (0, 0), (0, -1), "CENTER"),
+        ("LINEBELOW", (0, 0), (-1, -1), 2.5, GOLD),
+        ("TOPPADDING", (0, 0), (-1, -1), 7),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.append(top_tbl)
+    story.append(Spacer(1, 4 * mm))
+
+    # Candidate Register No. Boxes + Code Row
+    reg_boxes = Table([["" for _ in range(10)]], colWidths=[7.5 * mm] * 10, rowHeights=[8 * mm])
+    reg_boxes.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, -1), 1.1, NAVY),
+        ("INNERGRID", (0, 0), (-1, -1), 0.7, NAVY),
+        ("BACKGROUND", (0, 0), (-1, -1), colors.white),
+    ]))
+    part_a_row = Table(
+        [[Paragraph("<b>Register / Roll No.:</b>", lbl_s), reg_boxes, Paragraph(f"<b>Subject Code:</b> {subject_code or '________'}", lbl_s)]],
+        colWidths=[36 * mm, 82 * mm, avail_w - 118 * mm],
+    )
+    part_a_row.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+    story.append(part_a_row)
+    story.append(Spacer(1, 3 * mm))
+
+    # Exam Metadata Box
+    meta_rows = [
+        [
+            Paragraph("<b>Examination:</b>", lbl_s),
+            Paragraph(exam_name or "_____________________________", val_s),
+            Paragraph("<b>Exam Date:</b>", lbl_s),
+            Paragraph(exam_date_str or "____ / ____ / 202__", val_s),
+        ],
+        [
+            Paragraph("<b>Class / Standard:</b>", lbl_s),
+            Paragraph(class_name or "_____________________________", val_s),
+            Paragraph("<b>Duration:</b>", lbl_s),
+            Paragraph(f"{duration_minutes} Minutes", val_s),
+        ],
+        [
+            Paragraph("<b>Subject Name:</b>", lbl_s),
+            Paragraph(subject_name or "_____________________________", val_s),
+            Paragraph("<b>Max. Marks:</b>", lbl_s),
+            Paragraph(f"<b>{max_marks:g} Marks</b>", val_s),
+        ],
+        [
+            Paragraph("<b>Candidate Name:</b>", lbl_s),
+            Paragraph("__________________________________________", val_s),
+            Paragraph("<b>Room / Invig. Sign:</b>", lbl_s),
+            Paragraph("___________________", val_s),
+        ],
+    ]
+    meta_tbl = Table(meta_rows, colWidths=[31 * mm, avail_w - 99 * mm, 29 * mm, 39 * mm])
+    meta_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), LIGHT_BLUE),
+        ("BOX", (0, 0), (-1, -1), 0.9, NAVY),
+        ("INNERGRID", (0, 0), (-1, -1), 0.45, colors.HexColor("#CBD5E1")),
+        ("TOPPADDING", (0, 0), (-1, -1), 4.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 5),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    story.append(meta_tbl)
+    story.append(Spacer(1, 4 * mm))
+
+    # Valuation Question-Wise Marks Grid (For Examiner Use Only)
+    story.append(Paragraph("<b>PART B — FOR EXAMINER / VALUATION USE ONLY (QUESTION-WISE MARKS AWARDED)</b>", lbl_s))
+    story.append(Spacer(1, 2 * mm))
+    q_cols = ["Q. No.", "(a)", "(b)", "(c)", "(d)", "Max Marks", "Question Total", "Examiner Initial"]
+    q_rows = [[Paragraph(h, hdr_c) for h in q_cols]]
+    for q_num in range(1, max(4, min(16, int(num_questions))) + 1):
+        q_rows.append([
+            Paragraph(f"Q.{q_num}", cell_c),
+            "", "", "", "", "", "", "",
+        ])
+    q_rows.append([
+        Paragraph("<b>TOTAL</b>", cell_c),
+        Paragraph("<font color='#64748B'>Out of:</font>", cell_c),
+        "", "", "",
+        Paragraph(f"<b>{max_marks:g}</b>", cell_c),
+        Paragraph("_______", cell_c),
+        "",
+    ])
+    q_widths = [18 * mm, 19 * mm, 19 * mm, 19 * mm, 19 * mm, 24 * mm, 32 * mm, avail_w - 150 * mm]
+    val_tbl = Table(q_rows, colWidths=q_widths, rowHeights=[7.5 * mm] + [8.2 * mm] * (len(q_rows) - 2) + [9 * mm])
+    val_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), NAVY),
+        ("BACKGROUND", (0, -1), (-1, -1), GOLD_LIGHT),
+        ("LINEABOVE", (0, -1), (-1, -1), 1.3, NAVY),
+        ("BOX", (0, 0), (-1, -1), 1.0, NAVY),
+        ("INNERGRID", (0, 0), (-1, -1), 0.55, colors.HexColor("#64748B")),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    story.append(val_tbl)
+    story.append(Spacer(1, 3.5 * mm))
+
+    tot_words_tbl = Table(
+        [
+            [
+                Paragraph(f"<b>Grand Total Marks Awarded (in Figures):</b> _________ / {max_marks:g}", lbl_s),
+                Paragraph("<b>Result (Pass / Fail):</b> ______________", lbl_s),
+            ],
+            [
+                Paragraph("<b>Total Marks (in Words):</b> _________________________________________________________", lbl_s),
+                "",
+            ],
+        ],
+        colWidths=[avail_w * 0.65, avail_w * 0.35],
+    )
+    tot_words_tbl.setStyle(TableStyle([
+        ("SPAN", (0, 1), (1, 1)),
+        ("BOX", (0, 0), (-1, -1), 0.8, ROYAL),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 6),
+    ]))
+    story.append(tot_words_tbl)
+    story.append(Spacer(1, 3.5 * mm))
+
+    # Instructions & Valuator / Scrutinizer / Controller Signatures
+    instr_text = (instructions or "").strip() or (
+        "1. Candidate must write neatly inside ruled margins only. 2. Valuator must enter sub-question marks clearly in Part B and carry total to words box. "
+        "3. Any correction must bear valuator's full initials."
+    )
+    story.append(Paragraph(f"<b>Valuation Notes:</b> {instr_text}", ParagraphStyle("ValNotes", parent=styles["Normal"], fontSize=8, leading=11, textColor=SLATE)))
+    story.append(Spacer(1, 5 * mm))
+
+    sig_box = Table(
+        [[
+            Paragraph("<br/><br/>_________________________<br/><b>Name &amp; Sign of Valuator</b>", ParagraphStyle("VS1", parent=styles["Normal"], fontSize=8.5, alignment=TA_CENTER)),
+            Paragraph("<br/><br/>_________________________<br/><b>Scrutinizer / Re-Totalling Sign</b>", ParagraphStyle("VS2", parent=styles["Normal"], fontSize=8.5, alignment=TA_CENTER)),
+            Paragraph(f"<br/><br/>_________________________<br/><b>{director_name}</b><br/>{director_designation}", ParagraphStyle("VS3", parent=styles["Normal"], fontSize=8, alignment=TA_CENTER, textColor=NAVY)),
+        ]],
+        colWidths=[avail_w / 3.0] * 3,
+    )
+    sig_box.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "BOTTOM"), ("TOPPADDING", (0, 0), (-1, -1), 4)]))
+    story.append(sig_box)
+
+    doc.build(story)
     return buf.getvalue()

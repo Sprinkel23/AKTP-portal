@@ -2914,14 +2914,18 @@ def admin_list_question_papers(db: Session = Depends(get_db)):
     papers = db.query(QuestionPaper).order_by(QuestionPaper.created_at.desc()).all()
     teacher_map = {t.id: t.teacher_name for t in db.query(Teacher).all()}
     partner_dispatches = db.query(PartnerPaperDispatch).order_by(PartnerPaperDispatch.sent_at.desc()).all()
+    now_utc = datetime.utcnow()
     disp_by_paper = {}
     for pd in partner_dispatches:
+        p_exp = getattr(pd, "expires_at", None)
         disp_by_paper.setdefault(pd.question_paper_id, []).append({
             "id": pd.id,
             "partner_user_id": pd.partner_user_id,
             "college_name": pd.college_name,
             "secure_pin": pd.secure_pin,
             "sent_at_label": _fmt_ist(pd.sent_at),
+            "expires_at_label": _fmt_ist(p_exp) if p_exp else None,
+            "is_expired": bool(p_exp and now_utc >= p_exp),
             "downloaded_at_label": _fmt_ist(pd.downloaded_at) if pd.downloaded_at else None,
             "download_count": int(pd.download_count or 0),
         })
@@ -2957,7 +2961,11 @@ def admin_list_question_papers(db: Session = Depends(get_db)):
             "qpds_sent_at_label": _fmt_ist(qp.qpds_sent_at) if getattr(qp, "qpds_sent_at", None) else _fmt_ist(qp.created_at),
             "qpds_unlock_at": qp.qpds_unlock_at.isoformat() if getattr(qp, "qpds_unlock_at", None) else None,
             "qpds_unlock_at_label": _fmt_ist(qp.qpds_unlock_at) if getattr(qp, "qpds_unlock_at", None) else None,
-            "qpds_is_sealed": bool(getattr(qp, "qpds_unlock_at", None) and datetime.utcnow() < qp.qpds_unlock_at),
+            "qpds_is_sealed": bool(getattr(qp, "qpds_unlock_at", None) and now_utc < qp.qpds_unlock_at),
+            "qpds_expires_at": qp.qpds_expires_at.isoformat() if getattr(qp, "qpds_expires_at", None) else None,
+            "qpds_expires_at_label": _fmt_ist(qp.qpds_expires_at) if getattr(qp, "qpds_expires_at", None) else None,
+            "qpds_is_expired": bool(getattr(qp, "qpds_expires_at", None) and now_utc >= qp.qpds_expires_at),
+            "qpds_remaining_minutes": max(0, int((qp.qpds_expires_at - now_utc).total_seconds() // 60)) if getattr(qp, "qpds_expires_at", None) else None,
             "staff_download_pin": getattr(qp, "staff_download_pin", None),
             "staff_downloaded_at_label": _fmt_ist(qp.staff_downloaded_at) if getattr(qp, "staff_downloaded_at", None) else None,
             "staff_downloaded_by": getattr(qp, "staff_downloaded_by", None),
@@ -3058,6 +3066,13 @@ def admin_toggle_quiz_link(
     return _toggle_quiz_link_impl(qp, enable, current_user.full_name or "Admin", db)
 
 
+def _arm_two_hour_expiry(qp: QuestionPaper, now_utc: datetime) -> datetime:
+    base_utc = qp.qpds_unlock_at if (qp.qpds_unlock_at and qp.qpds_unlock_at > now_utc) else now_utc
+    exp = base_utc + timedelta(hours=2)
+    qp.qpds_expires_at = exp
+    return exp
+
+
 @router.post("/question-papers/{paper_id}/qpds-dispatch")
 def admin_qpds_auto_dispatch(
     paper_id: int,
@@ -3087,6 +3102,8 @@ def admin_qpds_auto_dispatch(
     qp.admin_approved = True
     qp.approved_by_user_id = current_user.id
     qp.approved_at = now_utc
+    expires_utc = _arm_two_hour_expiry(qp, now_utc)
+    expires_label = _fmt_ist(expires_utc)
     db.flush()
 
     unlock_label = _fmt_ist(qp.qpds_unlock_at) if qp.qpds_unlock_at else "UNLOCKED IMMEDIATELY"
@@ -3143,6 +3160,7 @@ def admin_qpds_auto_dispatch(
                     college_name=pu.full_name,
                     secure_pin=pin,
                     sent_at=now_utc,
+                    expires_at=expires_utc,
                     sent_by_user_id=current_user.id,
                 )
                 db.add(disp)
@@ -3151,6 +3169,7 @@ def admin_qpds_auto_dispatch(
                 if payload.regenerate_pins or not disp.secure_pin:
                     disp.secure_pin = "".join(secrets.choice("0123456789") for _ in range(6))
                 disp.sent_at = now_utc
+                disp.expires_at = expires_utc
                 disp.college_name = pu.full_name
                 disp.sent_by_user_id = current_user.id
 
@@ -3179,6 +3198,7 @@ def admin_qpds_auto_dispatch(
                 "college_name": disp.college_name,
                 "secure_pin": disp.secure_pin,
                 "sent_at_label": _fmt_ist(disp.sent_at),
+                "expires_at_label": expires_label,
                 **links,
             })
 
@@ -3187,6 +3207,7 @@ def admin_qpds_auto_dispatch(
         f"Paper: {qp.title} (AKQP-{qp.id})\n"
         f"Class/Subject: {cls_lbl} • {sb_lbl}\n"
         f"Status: {unlock_label}\n"
+        f"Auto-Disappears After 2 Hrs: {expires_label}\n"
         f"Staff PIN: {qp.staff_download_pin}\n"
         f"Staff Portal: https://aktp-backend-production.up.railway.app/login/staff\n"
         f"Partner Portal: https://aktp-backend-production.up.railway.app/login/partner"
@@ -3206,7 +3227,7 @@ def admin_qpds_auto_dispatch(
         "ADMIN_QPDS_AUTO_DISPATCH",
         "question_paper",
         str(qp.id),
-        {"unlock_at": unlock_label, "partner_count": len(partner_dispatches_out), "staff_count": len(staff_dispatches)},
+        {"unlock_at": unlock_label, "expires_at": expires_label, "partner_count": len(partner_dispatches_out), "staff_count": len(staff_dispatches)},
         request,
     )
     db.commit()
@@ -3216,12 +3237,14 @@ def admin_qpds_auto_dispatch(
         "qpds_unlock_at": qp.qpds_unlock_at.isoformat() if qp.qpds_unlock_at else None,
         "qpds_unlock_at_label": _fmt_ist(qp.qpds_unlock_at) if qp.qpds_unlock_at else None,
         "qpds_is_sealed": bool(qp.qpds_unlock_at and now_utc < qp.qpds_unlock_at),
+        "qpds_expires_at": expires_utc.isoformat(),
+        "qpds_expires_at_label": expires_label,
         "partner_dispatches": partner_dispatches_out,
         "staff_dispatches": staff_dispatches,
         "whatsapp_group_share_url": f"https://wa.me/?text={quote(grp_text)}",
         "message": (
-            f"QPDS Automatic Dispatch Armed for AKQP-{qp.id}! "
-            f"Staff PIN: {qp.staff_download_pin} | Partner Colleges Sent: {len(partner_dispatches_out)} | Unlock: {unlock_label}"
+            f"QPDS Dispatched for AKQP-{qp.id}! "
+            f"Staff PIN: {qp.staff_download_pin} | Colleges Sent: {len(partner_dispatches_out)} | Auto-Disappears: {expires_label}"
         ),
     }
 
@@ -3238,11 +3261,13 @@ def admin_approve_dispatch_question_paper(
     if not qp:
         raise HTTPException(status_code=404, detail="Question paper not found.")
 
+    now_utc = datetime.utcnow()
     if not qp.staff_download_pin or payload.regenerate_pin:
         qp.staff_download_pin = "".join(secrets.choice("0123456789") for _ in range(6))
     qp.admin_approved = True
     qp.approved_by_user_id = current_user.id
-    qp.approved_at = datetime.utcnow()
+    qp.approved_at = now_utc
+    _arm_two_hour_expiry(qp, now_utc)
     db.flush()
 
     dispatches = []
@@ -3333,12 +3358,14 @@ def admin_send_question_paper_to_group(
     qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
     if not qp:
         raise HTTPException(status_code=404, detail="Question paper not found.")
+    now_utc = datetime.utcnow()
     if not qp.staff_download_pin:
         qp.staff_download_pin = "".join(secrets.choice("0123456789") for _ in range(6))
     qp.admin_approved = True
     if not qp.approved_at:
-        qp.approved_at = datetime.utcnow()
+        qp.approved_at = now_utc
         qp.approved_by_user_id = current_user.id
+    _arm_two_hour_expiry(qp, now_utc)
     cls_lbl = f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else ""
     sb_lbl = qp.subject.name if qp.subject else ""
     grp_text = (
@@ -3398,6 +3425,10 @@ def admin_dispatch_qp_to_partner_college(
         .first()
     )
     now_utc = datetime.utcnow()
+    base_utc = qp.qpds_unlock_at if (qp.qpds_unlock_at and qp.qpds_unlock_at > now_utc) else now_utc
+    expires_utc = base_utc + timedelta(hours=2)
+    if not qp.qpds_expires_at or qp.qpds_expires_at <= now_utc:
+        qp.qpds_expires_at = expires_utc
     if not disp:
         pin = "".join(secrets.choice("0123456789") for _ in range(6))
         disp = PartnerPaperDispatch(
@@ -3406,6 +3437,7 @@ def admin_dispatch_qp_to_partner_college(
             college_name=partner_user.full_name,
             secure_pin=pin,
             sent_at=now_utc,
+            expires_at=expires_utc,
             sent_by_user_id=current_user.id,
             remarks=payload.remarks,
         )
@@ -3416,6 +3448,7 @@ def admin_dispatch_qp_to_partner_college(
             disp.secure_pin = "".join(secrets.choice("0123456789") for _ in range(6))
         disp.college_name = partner_user.full_name
         disp.sent_at = now_utc
+        disp.expires_at = expires_utc
         disp.sent_by_user_id = current_user.id
         if payload.remarks:
             disp.remarks = payload.remarks
@@ -3472,12 +3505,73 @@ def admin_dispatch_qp_to_partner_college(
             "college_name": disp.college_name,
             "secure_pin": disp.secure_pin,
             "sent_at_label": sent_at_label,
+            "expires_at_label": _fmt_ist(disp.expires_at) if disp.expires_at else None,
             "downloaded_at_label": _fmt_ist(disp.downloaded_at) if disp.downloaded_at else None,
             "download_count": int(disp.download_count or 0),
         },
         "dispatches": dispatches,
         "whatsapp_share_url": f"https://wa.me/?text={quote(msg)}",
-        "message": f"Question paper AKQP-{qp.id} sent to {partner_user.full_name}! Partner Download PIN: {disp.secure_pin}",
+        "message": f"Question paper AKQP-{qp.id} sent to {partner_user.full_name}! Auto-disappears after 2 hrs ({_fmt_ist(disp.expires_at)}). Partner PIN: {disp.secure_pin}",
+    }
+
+
+@router.post("/question-papers/{paper_id}/send-all-colleges")
+def admin_send_qp_to_all_affiliated_colleges(
+    paper_id: int,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    """One-click Admin button: send this confidential QP & Answer Scheme to ALL active Affiliated Colleges + Staff with 2-hour auto-disappear window."""
+    payload = QpdsDispatchRequest(
+        clear_schedule=False,
+        regenerate_pins=False,
+        send_to_staff=True,
+        send_to_all_partners=True,
+        send_to_group=True,
+    )
+    return admin_qpds_auto_dispatch(paper_id, payload, request, current_user, db)
+
+
+@router.post("/question-papers/send-all-colleges-batch")
+def admin_send_all_papers_to_all_affiliated_colleges(
+    request: Request,
+    only_approved: bool = False,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    """Broadcast ALL ready/approved question papers & answer schemes to ALL active Affiliated Colleges at once with a fresh 2-hour expiry window."""
+    q = db.query(QuestionPaper)
+    if only_approved:
+        q = q.filter(QuestionPaper.admin_approved == True)
+    papers = q.order_by(QuestionPaper.id.desc()).all()
+    if not papers:
+        raise HTTPException(status_code=404, detail="No question papers found to dispatch.")
+    results = []
+    for qp in papers:
+        res = admin_qpds_auto_dispatch(
+            qp.id,
+            QpdsDispatchRequest(
+                clear_schedule=False,
+                regenerate_pins=False,
+                send_to_staff=True,
+                send_to_all_partners=True,
+                send_to_group=True,
+            ),
+            request,
+            current_user,
+            db,
+        )
+        results.append({
+            "paper_id": qp.id,
+            "title": qp.title,
+            "partner_count": len(res.get("partner_dispatches") or []),
+            "expires_at_label": res.get("qpds_expires_at_label"),
+        })
+    return {
+        "dispatched_papers": len(results),
+        "results": results,
+        "message": f"Sent {len(results)} question paper(s) & answer sheet(s) to ALL affiliated colleges at once! Each confidential copy auto-disappears after 2 hours.",
     }
 
 
