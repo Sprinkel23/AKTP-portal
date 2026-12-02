@@ -61,6 +61,7 @@ from app.schemas import (
     ExaminationUpdate,
     FeeUpdate,
     GatewayTestRequest,
+    ManualSchemeUpdateRequest,
     NotificationDispatchRequest,
     OfficialCircularSendRequest,
     ParentConsentUpdate,
@@ -68,6 +69,7 @@ from app.schemas import (
     PaymentCreate,
     PublishAllResultsRequest,
     QuestionPaperAdminApproveRequest,
+    QuestionPaperCreate,
     ResultApprovalAction,
     RevaluationReviewRequest,
     SettingsUpdate,
@@ -76,6 +78,7 @@ from app.schemas import (
     StudentCreate,
     StudentUpdate,
     SubjectCreate,
+    TeacherAiQuestionPaperRequest,
     TeacherAssignmentCreate,
     TeacherAttendanceEntry,
     TeacherCreate,
@@ -2921,6 +2924,13 @@ def admin_list_question_papers(db: Session = Depends(get_db)):
             "downloaded_at_label": _fmt_ist(pd.downloaded_at) if pd.downloaded_at else None,
             "download_count": int(pd.download_count or 0),
         })
+    changed = False
+    for qp in papers:
+        if not qp.share_code:
+            qp.share_code = f"AKQZ-{secrets.token_hex(3).upper()}"
+            changed = True
+    if changed:
+        db.commit()
     return [
         {
             "id": qp.id,
@@ -2929,13 +2939,16 @@ def admin_list_question_papers(db: Session = Depends(get_db)):
             "subject_name": qp.subject.name if qp.subject else "",
             "subject_code": qp.subject.code if qp.subject else f"AKQP-{qp.id}",
             "exam_name": qp.examination.name if qp.examination else qp.title,
-            "teacher_name": teacher_map.get(qp.teacher_id, "Faculty"),
+            "teacher_name": teacher_map.get(qp.teacher_id) or "Administrator (Controller)",
             "duration_minutes": qp.duration_minutes,
             "total_marks": float(qp.total_marks),
             "question_count": len(qp.questions),
             "instructions": qp.instructions or "",
             "evaluation_scheme": qp.evaluation_scheme or "",
             "watermark_text": qp.watermark_text,
+            "share_code": qp.share_code,
+            "quiz_link_enabled": bool(getattr(qp, "quiz_link_enabled", True)),
+            "quiz_url": f"https://aktp-backend-production.up.railway.app/quiz/{qp.share_code}" if qp.share_code else None,
             "submitted_at": qp.created_at.isoformat(),
             "submitted_at_label": _fmt_ist(qp.created_at),
             "admin_approved": bool(getattr(qp, "admin_approved", False)),
@@ -2948,9 +2961,12 @@ def admin_list_question_papers(db: Session = Depends(get_db)):
             "questions": [
                 {
                     "id": q.id,
+                    "order_index": q.order_index,
                     "question_type": q.question_type,
                     "question_text": q.question_text,
                     "marks": float(q.marks),
+                    "correct_answer": q.correct_answer or "",
+                    "explanation": q.explanation or "",
                     "match_pairs": q.match_pairs or [],
                     "diagram_spec": q.diagram_spec,
                     "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
@@ -2960,6 +2976,81 @@ def admin_list_question_papers(db: Session = Depends(get_db)):
         }
         for qp in papers
     ]
+
+
+@router.post("/question-papers/ai-generate")
+def admin_ai_generate_question_paper_draft(
+    payload: TeacherAiQuestionPaperRequest,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from app.routers.teacher import _generate_ai_qp_draft_impl
+
+    return _generate_ai_qp_draft_impl(payload, db)
+
+
+@router.post("/question-papers")
+def admin_create_question_paper(
+    payload: QuestionPaperCreate,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from app.routers.teacher import _create_question_paper_impl
+
+    return _create_question_paper_impl(
+        payload,
+        request,
+        current_user,
+        db,
+        teacher_id=None,
+        creator_label=current_user.full_name or "AK Tuition Administrator",
+        auto_approve_admin=True,
+    )
+
+
+@router.post("/question-papers/{paper_id}/generate-scheme")
+def admin_generate_answer_scheme_for_paper(
+    paper_id: int,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from app.routers.teacher import _generate_answer_scheme_impl
+
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    return _generate_answer_scheme_impl(qp, db)
+
+
+@router.put("/question-papers/{paper_id}/scheme")
+def admin_update_manual_scheme(
+    paper_id: int,
+    payload: ManualSchemeUpdateRequest,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from app.routers.teacher import _update_manual_scheme_impl
+
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    return _update_manual_scheme_impl(qp, payload, db)
+
+
+@router.post("/question-papers/{paper_id}/toggle-quiz-link")
+def admin_toggle_quiz_link(
+    paper_id: int,
+    enable: Optional[bool] = None,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from app.routers.teacher import _toggle_quiz_link_impl
+
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    return _toggle_quiz_link_impl(qp, enable, current_user.full_name or "Admin", db)
 
 
 @router.post("/question-papers/{paper_id}/approve")

@@ -1638,6 +1638,10 @@ def ai_generate_question_paper_draft(
     db: Session = Depends(get_db),
 ):
     _ = _get_teacher(current_user, db)
+    return _generate_ai_qp_draft_impl(payload, db)
+
+
+def _generate_ai_qp_draft_impl(payload: TeacherAiQuestionPaperRequest, db: Session) -> dict:
     cls = db.query(SchoolClass).filter(SchoolClass.id == payload.class_id).first()
     subj = db.query(Subject).filter(Subject.id == payload.subject_id).first()
     if not cls or not subj:
@@ -1777,14 +1781,16 @@ def ai_generate_question_paper_draft(
     }
 
 
-@router.post("/question-papers")
-def create_question_paper(
+def _create_question_paper_impl(
     payload: QuestionPaperCreate,
     request: Request,
-    current_user: User = Depends(require_roles(["teacher"])),
-    db: Session = Depends(get_db),
-):
-    t = _get_teacher(current_user, db)
+    current_user: User,
+    db: Session,
+    *,
+    teacher_id: Optional[int],
+    creator_label: str,
+    auto_approve_admin: bool = False,
+) -> dict:
     if not payload.questions:
         raise HTTPException(status_code=400, detail="Add at least one question.")
 
@@ -1803,12 +1809,13 @@ def create_question_paper(
         raise HTTPException(status_code=404, detail="Selected subject not found.")
 
     share_code = f"AKQZ-{secrets.token_hex(3).upper()}"
+    staff_pin = "".join(secrets.choice("0123456789") for _ in range(6)) if auto_approve_admin else None
     qp = QuestionPaper(
         title=payload.title.strip() or f"{subj.name} Question Paper",
         class_id=payload.class_id,
         subject_id=payload.subject_id,
         examination_id=payload.examination_id,
-        teacher_id=t.id,
+        teacher_id=teacher_id,
         created_by_user_id=current_user.id,
         duration_minutes=payload.duration_minutes,
         total_marks=payload.total_marks,
@@ -1821,6 +1828,10 @@ def create_question_paper(
         allow_result_view=payload.allow_result_view,
         share_code=share_code,
         quiz_link_enabled=payload.quiz_link_enabled,
+        admin_approved=auto_approve_admin,
+        approved_by_user_id=current_user.id if auto_approve_admin else None,
+        approved_at=datetime.utcnow() if auto_approve_admin else None,
+        staff_download_pin=staff_pin,
     )
     db.add(qp)
     db.flush()
@@ -1855,7 +1866,7 @@ def create_question_paper(
             db,
             event_type="QUESTION_PAPER_CREATED",
             title="New Question Paper / Online Test",
-            message=f"{t.teacher_name} published '{qp.title}' ({qp.total_marks} Marks, {qp.duration_minutes} mins).",
+            message=f"{creator_label} published '{qp.title}' ({qp.total_marks} Marks, {qp.duration_minutes} mins).",
             entity_id=str(qp.id),
         )
     log_audit(db, current_user.id, "CREATE_QUESTION_PAPER", "question_paper", str(qp.id), {"title": qp.title}, request)
@@ -1866,8 +1877,28 @@ def create_question_paper(
         "title": qp.title,
         "share_code": qp.share_code,
         "quiz_link_enabled": bool(qp.quiz_link_enabled),
-        "quiz_url": f"https://aktp-portal.netlify.app/quiz/{qp.share_code}" if qp.share_code else None,
+        "quiz_url": f"https://aktp-backend-production.up.railway.app/quiz/{qp.share_code}" if qp.share_code else None,
+        "staff_download_pin": qp.staff_download_pin,
     }
+
+
+@router.post("/question-papers")
+def create_question_paper(
+    payload: QuestionPaperCreate,
+    request: Request,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    return _create_question_paper_impl(
+        payload,
+        request,
+        current_user,
+        db,
+        teacher_id=t.id,
+        creator_label=t.teacher_name,
+        auto_approve_admin=False,
+    )
 
 
 # ---------------- TEACHER FEE COLLECTION (PENDING ADMIN VERIFICATION) ----------------
@@ -2267,16 +2298,7 @@ def download_question_paper_pdf(
     )
 
 
-@router.post("/question-papers/{paper_id}/generate-scheme")
-def teacher_generate_answer_scheme_for_paper(
-    paper_id: int,
-    current_user: User = Depends(require_roles(["teacher"])),
-    db: Session = Depends(get_db),
-):
-    t = _get_teacher(current_user, db)
-    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id, QuestionPaper.teacher_id == t.id).first()
-    if not qp:
-        raise HTTPException(status_code=404, detail="Question paper not found.")
+def _generate_answer_scheme_impl(qp: QuestionPaper, db: Session) -> dict:
     settings = get_or_create_settings(db)
     api_key = getattr(settings, "gemini_api_key", None) or GEMINI_API_KEY
     mode = "STRUCTURED_FALLBACK"
@@ -2353,17 +2375,7 @@ def teacher_generate_answer_scheme_for_paper(
     }
 
 
-@router.put("/question-papers/{paper_id}/scheme")
-def teacher_update_manual_scheme(
-    paper_id: int,
-    payload: ManualSchemeUpdateRequest,
-    current_user: User = Depends(require_roles(["teacher"])),
-    db: Session = Depends(get_db),
-):
-    t = _get_teacher(current_user, db)
-    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id, QuestionPaper.teacher_id == t.id).first()
-    if not qp:
-        raise HTTPException(status_code=404, detail="Question paper not found.")
+def _update_manual_scheme_impl(qp: QuestionPaper, payload: ManualSchemeUpdateRequest, db: Session) -> dict:
     if payload.evaluation_scheme is not None:
         qp.evaluation_scheme = payload.evaluation_scheme.strip()
     by_id = {q.id: q for q in qp.questions}
@@ -2383,17 +2395,7 @@ def teacher_update_manual_scheme(
     }
 
 
-@router.post("/question-papers/{paper_id}/toggle-quiz-link")
-def teacher_toggle_quiz_link(
-    paper_id: int,
-    enable: Optional[bool] = None,
-    current_user: User = Depends(require_roles(["teacher"])),
-    db: Session = Depends(get_db),
-):
-    t = _get_teacher(current_user, db)
-    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id, QuestionPaper.teacher_id == t.id).first()
-    if not qp:
-        raise HTTPException(status_code=404, detail="Question paper not found.")
+def _toggle_quiz_link_impl(qp: QuestionPaper, enable: Optional[bool], actor_name: str, db: Session) -> dict:
     if not qp.share_code:
         qp.share_code = f"AKQZ-{secrets.token_hex(3).upper()}"
     next_state = (not bool(getattr(qp, "quiz_link_enabled", True))) if enable is None else bool(enable)
@@ -2401,13 +2403,13 @@ def teacher_toggle_quiz_link(
     if next_state:
         qp.is_online_test = True
         qp.is_published = True
-    quiz_url = f"https://aktp-portal.netlify.app/quiz/{qp.share_code}"
+    quiz_url = f"https://aktp-backend-production.up.railway.app/quiz/{qp.share_code}"
     if next_state:
         dispatch_group_workflow_event(
             db,
             event_type="QUIZ_LINK_ENABLED",
             title="Live Quiz Link Enabled",
-            message=f"{t.teacher_name} enabled live Quiz Link for '{qp.title}' ({qp.school_class.name if qp.school_class else ''}): {quiz_url}",
+            message=f"{actor_name} enabled live Quiz Link for '{qp.title}' ({qp.school_class.name if qp.school_class else ''}): {quiz_url}",
             entity_id=qp.share_code,
         )
     db.commit()
@@ -2422,6 +2424,47 @@ def teacher_toggle_quiz_link(
             else f"Direct Student Quiz Link paused for {qp.share_code}."
         ),
     }
+
+
+@router.post("/question-papers/{paper_id}/generate-scheme")
+def teacher_generate_answer_scheme_for_paper(
+    paper_id: int,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id, QuestionPaper.teacher_id == t.id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    return _generate_answer_scheme_impl(qp, db)
+
+
+@router.put("/question-papers/{paper_id}/scheme")
+def teacher_update_manual_scheme(
+    paper_id: int,
+    payload: ManualSchemeUpdateRequest,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id, QuestionPaper.teacher_id == t.id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    return _update_manual_scheme_impl(qp, payload, db)
+
+
+@router.post("/question-papers/{paper_id}/toggle-quiz-link")
+def teacher_toggle_quiz_link(
+    paper_id: int,
+    enable: Optional[bool] = None,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id, QuestionPaper.teacher_id == t.id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    return _toggle_quiz_link_impl(qp, enable, t.teacher_name, db)
 
 
 @router.get("/question-papers/{paper_id}/scheme-pdf")

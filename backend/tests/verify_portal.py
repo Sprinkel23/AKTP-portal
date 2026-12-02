@@ -1219,6 +1219,47 @@ def run_verification():
         assert ms_pub.json()["rows"][0].get("subject_marks") is not None
         assert client.get("/api/public/overall-marksheet/pdf?include_pending=true").content.startswith(b"%PDF")
 
+        # Admin Direct Question Paper Creator (AI Generate + Create + Auto-Approved PIN + Manual Scheme + Quiz Toggle + Delete)
+        adm_ai = client.post(
+            "/api/admin/question-papers/ai-generate",
+            headers=auth_header(admin_auth["access_token"]),
+            json={
+                "class_id": class10["id"],
+                "subject_id": target_es["subject_id"],
+                "topic": "Controller Model Paper",
+                "difficulty_level": "HIGH_LEVEL",
+                "mcq_count": 2,
+                "three_mark_count": 1,
+            },
+        )
+        assert adm_ai.status_code == 200 and len(adm_ai.json()["questions"]) == 3
+        adm_qs = adm_ai.json()["questions"]
+        adm_qp = client.post(
+            "/api/admin/question-papers",
+            headers=auth_header(admin_auth["access_token"]),
+            json={
+                "title": "Controller Official Question Paper",
+                "class_id": class10["id"],
+                "subject_id": target_es["subject_id"],
+                "duration_minutes": 45,
+                "total_marks": sum(q["marks"] for q in adm_qs),
+                "questions": adm_qs,
+            },
+        )
+        assert adm_qp.status_code == 200 and adm_qp.json()["staff_download_pin"], adm_qp.text
+        adm_qp_id = adm_qp.json()["id"]
+        assert client.put(
+            f"/api/admin/question-papers/{adm_qp_id}/scheme",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"evaluation_scheme": "Controller Official Scheme", "items": []},
+        ).status_code == 200
+        assert client.post(
+            f"/api/admin/question-papers/{adm_qp_id}/toggle-quiz-link",
+            headers=auth_header(admin_auth["access_token"]),
+        ).status_code == 200
+        assert client.get(f"/api/admin/question-papers/{adm_qp_id}/pdf", headers=auth_header(admin_auth["access_token"])).content.startswith(b"%PDF")
+        assert client.delete(f"/api/admin/question-papers/{adm_qp_id}", headers=auth_header(admin_auth["access_token"])).status_code == 200
+
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")
 
 

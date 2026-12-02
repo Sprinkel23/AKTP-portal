@@ -46,6 +46,7 @@ import {
 import PortalLayout from "../components/PortalLayout";
 import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
 import QuestionPaperPreviewModal from "../components/QuestionPaperPreviewModal";
+import AdminQuestionPaperCreator from "../components/AdminQuestionPaperCreator";
 import WhatsAppChatBox from "../components/WhatsAppChatBox";
 import api, { downloadAuthorizedFile, openAuthorizedPdf, resolveAssetUrl } from "../api/client";
 
@@ -193,6 +194,8 @@ export default function AdminPortal() {
   const [partnerTargetMap, setPartnerTargetMap] = useState({});
   const [partnerCreds, setPartnerCreds] = useState(null);
   const [partnerDispatchResult, setPartnerDispatchResult] = useState(null);
+  const [adminSchemeModal, setAdminSchemeModal] = useState(null);
+  const [savingAdminScheme, setSavingAdminScheme] = useState(false);
 
   const notify = (text, type = "success") => {
     setToast({ type, text });
@@ -330,7 +333,7 @@ export default function AdminPortal() {
     { id: "certificates", label: "Certificates", icon: Award, badge: pendingCertCount },
     { id: "fees", label: "Fee Approvals & Receipts", icon: IndianRupee, badge: pendingFeeCount },
     { id: "salaries", label: "Faculty Salaries", icon: Landmark, badge: pendingSalaryCount },
-    { id: "papers", label: "Confidential QP PDFs", icon: ShieldCheck, badge: adminPapers.length },
+    { id: "papers", label: "QP Creator & Dispatch", icon: ShieldCheck, badge: adminPapers.length },
     { id: "chats", label: "Teacher Support Chat", icon: MessageSquare, badge: unreadChatCount },
     { id: "notifications", label: "WhatsApp & SMS Alerts", icon: Bell },
     { id: "announcements", label: "Official Circulars & News", icon: Megaphone },
@@ -1085,12 +1088,22 @@ export default function AdminPortal() {
           <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 text-xs text-amber-950 flex items-start gap-3">
             <ShieldCheck className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
             <div>
-              <div className="font-bold text-sm">Administrator Question Paper Review, Staff &amp; Partner College Dispatch</div>
+              <div className="font-bold text-sm">Administrator Question Paper Creator, Review, Staff &amp; Partner College Dispatch</div>
               <p className="mt-0.5">
-                Preview submitted papers in standard VTU-style selectable format or light-watermarked PDF. Approve for <strong>Staff Portal</strong> OR add another <strong>College / External Tuition</strong> below and issue a dedicated Secure PIN — their downloaded PDF automatically watermarks AK Tuition Sent Time &amp; Download Time.
+                Create Question Papers directly below (manual, Gemini AI/Chat, or 1st/2nd Std visual diagrams), edit Answer Schemes, toggle Quiz Links, or dispatch any paper with a Secure PIN to <strong>Staff Portal</strong>, <strong>WhatsApp Group</strong>, or <strong>Partner Colleges</strong>.
               </p>
             </div>
           </div>
+
+          <AdminQuestionPaperCreator
+            classes={classes}
+            subjects={subjects}
+            exams={exams}
+            notify={notify}
+            onCreated={async () => {
+              await loadAll();
+            }}
+          />
 
           {/* Partner Colleges / External Tuitions Directory */}
           <div className="bg-white rounded-2xl p-5 shadow-sm border space-y-4">
@@ -1374,10 +1387,76 @@ export default function AdminPortal() {
                     <button
                       type="button"
                       onClick={() => openAuthorizedPdf(`/api/admin/question-papers/${p.id}/scheme-pdf`, `AK_Answer_Scheme_AKQP_${p.id}.pdf`)}
-                      className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold"
                     >
-                      <Download className="w-4 h-4" /> View Separate Answer Scheme PDF
+                      <Download className="w-4 h-4" /> Scheme PDF
                     </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const res = await api.post(`/api/admin/question-papers/${p.id}/generate-scheme`);
+                          notify(res.data.message);
+                          await loadAll();
+                          await openAuthorizedPdf(`/api/admin/question-papers/${p.id}/scheme-pdf`, `AK_Answer_Scheme_AKQP_${p.id}.pdf`);
+                        } catch (err) {
+                          notify(err.parsedMessage || err.response?.data?.detail || "Could not generate scheme.", "error");
+                        }
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-bold"
+                    >
+                      Gemini Scheme
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAdminSchemeModal({
+                          id: p.id,
+                          title: p.title,
+                          evaluation_scheme: p.evaluation_scheme || "",
+                          questions: (p.questions || []).map((q) => ({ ...q })),
+                        })
+                      }
+                      className="sm:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl border border-amber-600 text-amber-800 hover:bg-amber-50 text-xs font-bold"
+                    >
+                      Edit Manual Answer Scheme
+                    </button>
+                    {p.share_code && (
+                      <div className="sm:col-span-2 flex flex-wrap gap-1.5 bg-slate-50 p-2 rounded-xl border">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await api.post(`/api/admin/question-papers/${p.id}/toggle-quiz-link`);
+                            notify(res.data.message);
+                            loadAll();
+                          }}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-bold ${
+                            p.quiz_link_enabled ? "bg-emerald-600 text-white" : "bg-white border text-slate-700"
+                          }`}
+                        >
+                          {p.quiz_link_enabled ? `Quiz LIVE (${p.share_code})` : `Enable Quiz (${p.share_code})`}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const url = `${window.location.origin}/quiz/${p.share_code}`;
+                            navigator.clipboard?.writeText(url);
+                            notify(`Copied Student Quiz Link: ${url}`);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-blue-50 text-navy-900 border border-blue-200 text-[11px] font-bold"
+                        >
+                          Copy Quiz Link
+                        </button>
+                        <a
+                          href={`/quiz/${p.share_code}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-2.5 py-1 rounded-lg bg-white border text-slate-700 text-[11px] font-bold"
+                        >
+                          Open ↗
+                        </a>
+                      </div>
+                    )}
                     <button
                       type="button"
                       onClick={async () => {
@@ -3474,6 +3553,95 @@ export default function AdminPortal() {
               </button>
               <button type="button" onClick={() => setCredentialsModal(null)} className="px-4 py-2 rounded-lg border text-xs font-semibold">
                 Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADMIN MANUAL ANSWER SCHEME MODAL */}
+      {adminSchemeModal && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+            <div className="bg-[#081B4B] text-white px-5 py-3.5 flex items-center justify-between">
+              <div>
+                <h3 className="font-bold text-sm sm:text-base">Admin Manual Answer Scheme Editor — AKQP-{adminSchemeModal.id}</h3>
+                <div className="text-[11px] text-amber-300">{adminSchemeModal.title}</div>
+              </div>
+              <button onClick={() => setAdminSchemeModal(null)}><X className="w-5 h-5" /></button>
+            </div>
+            <div className="p-5 overflow-y-auto space-y-4 text-xs">
+              <div>
+                <label className="block font-bold text-navy-900 mb-1">Overall Marking Scheme / Instructions</label>
+                <textarea
+                  rows={2}
+                  value={adminSchemeModal.evaluation_scheme}
+                  onChange={(e) => setAdminSchemeModal({ ...adminSchemeModal, evaluation_scheme: e.target.value })}
+                  className="w-full rounded-lg border px-3 py-2"
+                />
+              </div>
+              <div className="space-y-3">
+                {adminSchemeModal.questions.map((q, idx) => (
+                  <div key={q.id || idx} className="p-3 rounded-xl bg-slate-50 border space-y-2">
+                    <div className="font-bold text-navy-900">Q{idx + 1}. {q.question_text} ({q.marks}M)</div>
+                    <textarea
+                      rows={2}
+                      placeholder="Model Answer / Expected Key"
+                      value={q.correct_answer || ""}
+                      onChange={(e) => {
+                        const nextQs = [...adminSchemeModal.questions];
+                        nextQs[idx] = { ...nextQs[idx], correct_answer: e.target.value };
+                        setAdminSchemeModal({ ...adminSchemeModal, questions: nextQs });
+                      }}
+                      className="w-full rounded-lg border px-3 py-1.5 bg-white"
+                    />
+                    <input
+                      placeholder="Stepwise Marking Points / Explanation"
+                      value={q.explanation || ""}
+                      onChange={(e) => {
+                        const nextQs = [...adminSchemeModal.questions];
+                        nextQs[idx] = { ...nextQs[idx], explanation: e.target.value };
+                        setAdminSchemeModal({ ...adminSchemeModal, questions: nextQs });
+                      }}
+                      className="w-full rounded-lg border px-3 py-1.5 bg-white"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="px-5 py-3 bg-slate-50 border-t flex justify-end gap-2">
+              <button type="button" onClick={() => setAdminSchemeModal(null)} className="px-4 py-2 rounded-lg border text-xs font-semibold">
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={savingAdminScheme}
+                onClick={async () => {
+                  setSavingAdminScheme(true);
+                  try {
+                    const res = await api.put(`/api/admin/question-papers/${adminSchemeModal.id}/scheme`, {
+                      evaluation_scheme: adminSchemeModal.evaluation_scheme,
+                      items: adminSchemeModal.questions.map((q) => ({
+                        question_id: q.id,
+                        order_index: q.order_index,
+                        correct_answer: q.correct_answer,
+                        explanation: q.explanation,
+                      })),
+                    });
+                    notify(res.data.message);
+                    const savedId = adminSchemeModal.id;
+                    setAdminSchemeModal(null);
+                    await loadAll();
+                    await openAuthorizedPdf(`/api/admin/question-papers/${savedId}/scheme-pdf`, `AK_Answer_Scheme_AKQP_${savedId}.pdf`);
+                  } catch (err) {
+                    notify(err.response?.data?.detail || "Could not save scheme.", "error");
+                  } finally {
+                    setSavingAdminScheme(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-lg bg-[#081B4B] text-white text-xs font-bold"
+              >
+                {savingAdminScheme ? "Saving..." : "Save Manual Scheme & Open PDF"}
               </button>
             </div>
           </div>
