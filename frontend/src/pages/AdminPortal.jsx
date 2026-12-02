@@ -283,6 +283,23 @@ export default function AdminPortal() {
     }
   }, [tab, delType]);
 
+  useEffect(() => {
+    if (tab !== "chat") return undefined;
+    const poll = async () => {
+      try {
+        const r = await api.get("/api/admin/chats");
+        setChatThreads(r.data || []);
+        if (selectedChatTeacher?.teacher_id) {
+          const mr = await api.get(`/api/admin/chats/${selectedChatTeacher.teacher_id}`);
+          setSelectedChatMessages(mr.data.messages || []);
+        }
+      } catch {}
+    };
+    poll();
+    const timer = setInterval(poll, 3500);
+    return () => clearInterval(timer);
+  }, [tab, selectedChatTeacher?.teacher_id]);
+
   const openTeacherChat = async (thread) => {
     setSelectedChatTeacher(thread);
     try {
@@ -313,6 +330,51 @@ export default function AdminPortal() {
       notify(e.response?.data?.detail || "Could not send reply.", "error");
     } finally {
       setSendingAdminChat(false);
+    }
+  };
+
+  const sendAdminChatFile = async (file, caption = "") => {
+    if (!file || !selectedChatTeacher || sendingAdminChat) return;
+    setSendingAdminChat(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("message", (caption || "").trim());
+      const r = await api.post(`/api/admin/chats/${selectedChatTeacher.teacher_id}/upload`, fd);
+      setSelectedChatMessages((prev) => [...prev, r.data]);
+      setAdminChatDraft("");
+      notify(`Sent '${file.name}' to ${selectedChatTeacher.teacher_name}!`);
+    } catch (e) {
+      notify(e.response?.data?.detail || "Could not upload file.", "error");
+    } finally {
+      setSendingAdminChat(false);
+    }
+  };
+
+  const sendAdminChatQuiz = async (quiz, caption = "") => {
+    if (!quiz?.id || !selectedChatTeacher || sendingAdminChat) return;
+    setSendingAdminChat(true);
+    try {
+      const r = await api.post(`/api/admin/chats/${selectedChatTeacher.teacher_id}/reply`, {
+        message: (caption || "").trim(),
+        quiz_paper_id: Number(quiz.id),
+      });
+      setSelectedChatMessages((prev) => [...prev, r.data]);
+      setAdminChatDraft("");
+      notify(`Shared quiz '${quiz.title}' in chat!`);
+    } catch (e) {
+      notify(e.response?.data?.detail || "Could not send quiz.", "error");
+    } finally {
+      setSendingAdminChat(false);
+    }
+  };
+
+  const downloadAdminChatAttachment = async (m) => {
+    if (!m?.attachment_url) return;
+    try {
+      await openAuthorizedPdf(m.attachment_url, m.attachment_name || `chat_file_${m.id}`);
+    } catch (e) {
+      notify(e.parsedMessage || e.response?.data?.detail || "Could not open attachment.", "error");
     }
   };
 
@@ -3480,18 +3542,39 @@ export default function AdminPortal() {
                   text: m.message,
                   timeLabel: m.time_label,
                   isRead: m.is_read,
+                  attachment_kind: m.attachment_kind,
+                  attachment_name: m.attachment_name,
+                  attachment_mime: m.attachment_mime,
+                  has_attachment: m.has_attachment,
+                  attachment_url: m.attachment_url,
+                  attachment_preview_url: m.attachment_preview_url,
+                  quiz_share_code: m.quiz_share_code,
+                  quiz_title: m.quiz_title,
+                  quiz_url: m.quiz_url,
+                  quiz_total_marks: m.quiz_total_marks,
+                  quiz_question_count: m.quiz_question_count,
+                  quiz_duration_minutes: m.quiz_duration_minutes,
                 }))}
                 draft={adminChatDraft}
                 onDraftChange={setAdminChatDraft}
                 onSend={(txt) => sendAdminChatReply(txt)}
                 sending={sendingAdminChat}
                 onRefresh={() => openTeacherChat(selectedChatTeacher)}
+                isLive={true}
+                onAttachFile={sendAdminChatFile}
+                quizzes={adminPapers}
+                onSendQuiz={sendAdminChatQuiz}
+                onDownloadAttachment={downloadAdminChatAttachment}
+                onCopyQuizLink={(url, title) => {
+                  navigator.clipboard?.writeText(url);
+                  notify(`Copied Quiz Link for '${title}'!`);
+                }}
                 quickPrompts={[
                   { label: "Approved", text: "Approved. You may proceed now." },
                   { label: "Will Check & Update", text: "Received your query. Checking and updating shortly." },
                 ]}
-                placeholder={`Reply to ${selectedChatTeacher.teacher_name}...`}
-                emptyText={`Start a direct conversation with ${selectedChatTeacher.teacher_name}.`}
+                placeholder={`Reply, attach file, or add quiz for ${selectedChatTeacher.teacher_name}...`}
+                emptyText={`Start a live conversation (messages, files & quizzes) with ${selectedChatTeacher.teacher_name}.`}
                 heightClass="h-[580px]"
               />
             ) : (

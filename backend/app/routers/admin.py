@@ -1,5 +1,7 @@
+import base64
 import csv
 import io
+import mimetypes
 import secrets
 import uuid
 from datetime import date, datetime, timedelta, timezone
@@ -7,7 +9,7 @@ from pathlib import Path
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -4110,6 +4112,8 @@ def admin_get_teacher_chat(
     current_user: User = Depends(require_roles(["admin"])),
     db: Session = Depends(get_db),
 ):
+    from app.routers.teacher import _serialize_chat_msg
+
     t = db.query(Teacher).filter(Teacher.id == teacher_id).first()
     if not t:
         raise HTTPException(status_code=404, detail="Teacher not found.")
@@ -4128,19 +4132,7 @@ def admin_get_teacher_chat(
         "teacher_id": t.id,
         "teacher_code": t.teacher_code,
         "teacher_name": t.teacher_name,
-        "messages": [
-            {
-                "id": m.id,
-                "teacher_id": m.teacher_id,
-                "sender_role": m.sender_role,
-                "sender_name": m.sender_name,
-                "message": m.message,
-                "is_read": m.is_read_by_teacher if m.sender_role == "admin" else m.is_read_by_admin,
-                "created_at": m.created_at.isoformat(),
-                "time_label": _fmt_chat_ist(m.created_at),
-            }
-            for m in rows
-        ],
+        "messages": [_serialize_chat_msg(m, viewer_role="admin") for m in rows],
     }
 
 
@@ -4151,22 +4143,23 @@ def admin_reply_teacher_chat(
     current_user: User = Depends(require_roles(["admin"])),
     db: Session = Depends(get_db),
 ):
+    from app.routers.teacher import _create_chat_message_impl, _serialize_chat_msg
+
     t = db.query(Teacher).filter(Teacher.id == teacher_id).first()
     if not t:
         raise HTTPException(status_code=404, detail="Teacher not found.")
-    msg_text = payload.message.strip()
-    if not msg_text:
-        raise HTTPException(status_code=400, detail="Reply cannot be empty.")
-    row = PortalChatMessage(
-        teacher_id=t.id,
-        sender_user_id=current_user.id,
+    row = _create_chat_message_impl(
+        db,
+        teacher=t,
+        sender_user=current_user,
         sender_role="admin",
         sender_name=current_user.full_name or "AK Tuition Admin",
-        message=msg_text,
-        is_read_by_admin=True,
-        is_read_by_teacher=False,
+        message_text=payload.message,
+        quiz_paper_id=payload.quiz_paper_id,
+        attachment_name=payload.attachment_name,
+        attachment_mime=payload.attachment_mime,
+        attachment_data=payload.attachment_data,
     )
-    db.add(row)
     db.flush()
     if t.phone:
         send_notification(
@@ -4174,19 +4167,63 @@ def admin_reply_teacher_chat(
             recipient_phone=t.phone,
             channel="WHATSAPP",
             notification_type="TEACHER_CHAT_REPLY",
-            message=f"AK TUITION Admin Reply: {msg_text}",
+            message=f"AK TUITION Admin Live Chat: {row.message}",
             dedup_key=f"chat-reply-{row.id}",
             recipient_user_id=t.user_id,
         )
     db.commit()
     db.refresh(row)
-    return {
-        "id": row.id,
-        "teacher_id": row.teacher_id,
-        "sender_role": row.sender_role,
-        "sender_name": row.sender_name,
-        "message": row.message,
-        "is_read": False,
-        "created_at": row.created_at.isoformat(),
-        "time_label": _fmt_chat_ist(row.created_at),
-    }
+    return _serialize_chat_msg(row, viewer_role="admin")
+
+
+@router.post("/chats/{teacher_id}/upload")
+async def admin_upload_chat_file(
+    teacher_id: int,
+    file: UploadFile = File(...),
+    message: str = Form(""),
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from app.routers.teacher import _create_chat_message_impl, _serialize_chat_msg
+
+    t = db.query(Teacher).filter(Teacher.id == teacher_id).first()
+    if not t:
+        raise HTTPException(status_code=404, detail="Teacher not found.")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(raw) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File must be 8 MB or smaller.")
+    mime = file.content_type or mimetypes.guess_type(file.filename or "")[0] or "application/octet-stream"
+    data_url = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+    row = _create_chat_message_impl(
+        db,
+        teacher=t,
+        sender_user=current_user,
+        sender_role="admin",
+        sender_name=current_user.full_name or "AK Tuition Admin",
+        message_text=message,
+        attachment_name=file.filename or "file",
+        attachment_mime=mime,
+        attachment_data=data_url,
+    )
+    db.commit()
+    db.refresh(row)
+    return _serialize_chat_msg(row, viewer_role="admin")
+
+
+@router.get("/chats/attachments/{msg_id}")
+def admin_download_chat_attachment(
+    msg_id: int,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from app.routers.teacher import _decode_chat_attachment
+
+    row = db.query(PortalChatMessage).filter(PortalChatMessage.id == msg_id).first()
+    if not row or not getattr(row, "attachment_data", None):
+        raise HTTPException(status_code=404, detail="Chat attachment not found.")
+    raw, mime = _decode_chat_attachment(row.attachment_data, row.attachment_mime or "application/octet-stream")
+    fname = (row.attachment_name or f"chat_file_{row.id}").replace('"', "")
+    disp = "inline" if mime == "application/pdf" or mime.startswith("image/") else "attachment"
+    return Response(content=raw, media_type=mime, headers={"Content-Disposition": f'{disp}; filename="{fname}"'})

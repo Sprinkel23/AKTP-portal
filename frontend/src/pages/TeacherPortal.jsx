@@ -274,6 +274,13 @@ export default function TeacherPortal() {
     loadAll();
   }, []);
 
+  useEffect(() => {
+    if (tab !== "chat") return undefined;
+    loadTeacherChat();
+    const timer = setInterval(loadTeacherChat, 3500);
+    return () => clearInterval(timer);
+  }, [tab]);
+
   const uniqueClasses = allClasses.length
     ? allClasses.map((c) => ({ id: c.id, name: `${c.name} (${c.section})` }))
     : Array.from(new Map((dash?.assignments || []).map((a) => [a.class_id, { id: a.class_id, name: a.class_name }])).values());
@@ -543,6 +550,51 @@ export default function TeacherPortal() {
     }
   };
 
+  const sendTeacherChatFile = async (file, caption = "") => {
+    if (!file || sendingChat) return;
+    setSendingChat(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("message", (caption || "").trim());
+      const r = await api.post("/api/teacher/chat/upload", fd);
+      setTeacherChat((prev) => ({ ...prev, messages: [...(prev.messages || []), r.data] }));
+      setChatDraft("");
+      notify(`Shared file '${file.name}' in live chat!`);
+    } catch (err) {
+      notify(err.response?.data?.detail || "Could not upload file to chat.", "error");
+    } finally {
+      setSendingChat(false);
+    }
+  };
+
+  const sendTeacherChatQuiz = async (quiz, caption = "") => {
+    if (!quiz?.id || sendingChat) return;
+    setSendingChat(true);
+    try {
+      const r = await api.post("/api/teacher/chat", {
+        message: (caption || "").trim(),
+        quiz_paper_id: Number(quiz.id),
+      });
+      setTeacherChat((prev) => ({ ...prev, messages: [...(prev.messages || []), r.data] }));
+      setChatDraft("");
+      notify(`Quiz '${quiz.title}' added to live chat!`);
+    } catch (err) {
+      notify(err.response?.data?.detail || "Could not add quiz to chat.", "error");
+    } finally {
+      setSendingChat(false);
+    }
+  };
+
+  const downloadTeacherChatAttachment = async (m) => {
+    if (!m?.attachment_url) return;
+    try {
+      await openAuthorizedPdf(m.attachment_url, m.attachment_name || `chat_file_${m.id}`);
+    } catch (err) {
+      notify(err.parsedMessage || err.response?.data?.detail || "Could not open attachment.", "error");
+    }
+  };
+
   const navItems = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
     { id: "students", label: "All Students", icon: Users },
@@ -553,7 +605,7 @@ export default function TeacherPortal() {
     { id: "papers", label: "QP & Quiz Creator", icon: FilePlus2 },
     { id: "evaluate", label: "Quiz Verification & Results", icon: CheckCircle },
     { id: "certificates", label: "Certificates", icon: Award },
-    { id: "chat", label: "Admin Support Chat", icon: MessageSquare },
+    { id: "chat", label: "Live Chat (Files & Quiz)", icon: MessageSquare },
     { id: "guide", label: "How to Use", icon: HelpCircle },
   ];
 
@@ -3056,14 +3108,14 @@ export default function TeacherPortal() {
         </div>
       )}
 
-      {/* TEACHER -> ADMIN SUPPORT CHAT (WHATSAPP STYLE) */}
+      {/* TEACHER -> ADMIN LIVE CHAT (FILES + QUIZZES + AUTO-SYNC) */}
       {tab === "chat" && (
         <div className="space-y-4">
           <div className="bg-white rounded-2xl p-4 sm:p-5 border shadow-sm flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h3 className="font-bold text-navy-900 text-base">Direct Teacher ↔ Administrator Query Chat</h3>
+              <h3 className="font-bold text-navy-900 text-base">Direct Teacher ↔ Administrator Live Chat (Files &amp; Quizzes)</h3>
               <p className="text-xs text-slate-500">
-                Send timetable, syllabus, question paper, salary, or student enquiries directly to Admin G. Akash &amp; see instant replies.
+                Auto-syncs every 3.5s. Send messages, attach PDF/image files, or drop an interactive Live Quiz directly into chat.
               </p>
             </div>
             <button
@@ -3076,7 +3128,7 @@ export default function TeacherPortal() {
           </div>
           <WhatsAppChatBox
             title="Admin Support Desk (Director G. Akash)"
-            subtitle="Official AK Tuition Faculty Query Line • Online"
+            subtitle="Live AK Tuition Faculty Line • Auto-Syncing Every 3.5s"
             avatarText="GA"
             messages={(teacherChat.messages || []).map((m) => ({
               id: m.id,
@@ -3085,20 +3137,41 @@ export default function TeacherPortal() {
               text: m.message,
               timeLabel: m.time_label,
               isRead: m.is_read,
+              attachment_kind: m.attachment_kind,
+              attachment_name: m.attachment_name,
+              attachment_mime: m.attachment_mime,
+              has_attachment: m.has_attachment,
+              attachment_url: m.attachment_url,
+              attachment_preview_url: m.attachment_preview_url,
+              quiz_share_code: m.quiz_share_code,
+              quiz_title: m.quiz_title,
+              quiz_url: m.quiz_url,
+              quiz_total_marks: m.quiz_total_marks,
+              quiz_question_count: m.quiz_question_count,
+              quiz_duration_minutes: m.quiz_duration_minutes,
             }))}
             draft={chatDraft}
             onDraftChange={setChatDraft}
             onSend={(txt) => sendTeacherChat(txt)}
             sending={sendingChat}
             onRefresh={loadTeacherChat}
+            isLive={true}
+            onAttachFile={sendTeacherChatFile}
+            quizzes={papers}
+            onSendQuiz={sendTeacherChatQuiz}
+            onDownloadAttachment={downloadTeacherChatAttachment}
+            onCopyQuizLink={(url, title) => {
+              navigator.clipboard?.writeText(url);
+              notify(`Copied Quiz Link for '${title}'!`);
+            }}
             quickPrompts={[
               { label: "QP Approval Request", text: "Hello Sir, please review and approve my submitted Question Paper." },
               { label: "Result Approval Query", text: "Hello Sir, subject marks are submitted for verification & publishing." },
               { label: "Schedule / Leave Query", text: "Hello Sir, requesting a quick discussion regarding class schedule." },
             ]}
-            placeholder="Write your query to Admin..."
-            emptyText="No messages with Admin yet. Send your first query below!"
-            heightClass="h-[540px]"
+            placeholder="Write a message, attach a file, or click Add Quiz..."
+            emptyText="No messages with Admin yet. Send a message, attach a file, or share a Quiz below!"
+            heightClass="h-[560px]"
           />
         </div>
       )}

@@ -714,11 +714,19 @@ class PortalChatMessage(Base):
     sender_role = Column(String(24), nullable=False)  # teacher | admin
     sender_name = Column(String(120), nullable=False)
     message = Column(Text, nullable=False)
+    attachment_kind = Column(String(24), nullable=True)  # FILE | IMAGE | QUIZ
+    attachment_name = Column(String(255), nullable=True)
+    attachment_mime = Column(String(120), nullable=True)
+    attachment_data = Column(Text, nullable=True)
+    quiz_paper_id = Column(Integer, ForeignKey("question_papers.id", ondelete="SET NULL"), nullable=True)
+    quiz_share_code = Column(String(32), nullable=True)
+    quiz_title = Column(String(200), nullable=True)
     is_read_by_admin = Column(Boolean, default=False, nullable=False)
     is_read_by_teacher = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
 
     teacher = relationship("Teacher")
+    quiz_paper = relationship("QuestionPaper", foreign_keys=[quiz_paper_id])
 
 
 class PartnerPaperDispatch(Base):

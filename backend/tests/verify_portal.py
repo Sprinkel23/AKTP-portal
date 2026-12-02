@@ -1403,6 +1403,43 @@ def run_verification():
         assert client.get(f"/api/partner/question-papers/{prt2_disp_id}/pdf?pin={prt2_pin}", headers=auth_header(prt2_auth["access_token"])).status_code == 410
         assert client.get(f"/api/partner/question-papers/{prt2_disp_id}/scheme-pdf?pin={prt2_pin}", headers=auth_header(prt2_auth["access_token"])).status_code == 410
 
+        # 17. Live Chat File Uploads + Interactive Quiz Sharing (Teacher <-> Admin)
+        t_chat_up = client.post(
+            "/api/teacher/chat/upload",
+            headers=auth_header(teacher_auth["access_token"]),
+            data={"message": "Attached revision worksheet PDF"},
+            files={"file": ("revision_sheet.pdf", b"%PDF-1.4\n%chat-file\n%%EOF", "application/pdf")},
+        )
+        assert t_chat_up.status_code == 200 and t_chat_up.json()["has_attachment"] is True, t_chat_up.text
+        t_msg_id = t_chat_up.json()["id"]
+        t_att_dl = client.get(t_chat_up.json()["attachment_url"], headers=auth_header(teacher_auth["access_token"]))
+        assert t_att_dl.status_code == 200 and t_att_dl.content.startswith(b"%PDF-1.4")
+
+        t_chat_qz = client.post(
+            "/api/teacher/chat",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={"message": "Please check this live quiz", "quiz_paper_id": adm_qp_id},
+        )
+        assert t_chat_qz.status_code == 200 and t_chat_qz.json()["attachment_kind"] == "QUIZ" and t_chat_qz.json()["quiz_share_code"].startswith("AKQZ-"), t_chat_qz.text
+        t_id_for_chat = t_chat_qz.json()["teacher_id"]
+
+        adm_chat_up = client.post(
+            f"/api/admin/chats/{t_id_for_chat}/upload",
+            headers=auth_header(admin_auth["access_token"]),
+            data={"message": "Admin uploaded signed circular image"},
+            files={"file": ("notice.png", b"\x89PNG\r\n\x1a\nTESTPNG", "image/png")},
+        )
+        assert adm_chat_up.status_code == 200 and adm_chat_up.json()["attachment_kind"] == "IMAGE", adm_chat_up.text
+        adm_att_dl = client.get(adm_chat_up.json()["attachment_url"], headers=auth_header(admin_auth["access_token"]))
+        assert adm_att_dl.status_code == 200 and adm_att_dl.content.startswith(b"\x89PNG")
+
+        adm_chat_qz = client.post(
+            f"/api/admin/chats/{t_id_for_chat}/reply",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"message": "", "quiz_paper_id": adm_qp_id},
+        )
+        assert adm_chat_qz.status_code == 200 and adm_chat_qz.json()["attachment_kind"] == "QUIZ" and adm_chat_qz.json()["quiz_url"], adm_chat_qz.text
+
         assert client.delete(f"/api/admin/partners/{prt2_id}?hard_delete=true", headers=auth_header(admin_auth["access_token"])).status_code == 200
         assert client.delete(f"/api/admin/question-papers/{adm_qp_id}", headers=auth_header(admin_auth["access_token"])).status_code == 200
 

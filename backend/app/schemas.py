@@ -278,7 +278,11 @@ class ManualSchemeUpdateRequest(BaseModel):
 
 
 class ChatMessageCreate(BaseModel):
-    message: str = Field(..., min_length=1, max_length=2000)
+    message: str = Field("", max_length=2000)
+    quiz_paper_id: Optional[int] = None
+    attachment_name: Optional[str] = None
+    attachment_mime: Optional[str] = None
+    attachment_data: Optional[str] = None
 
 
 class QuestionPaperAdminApproveRequest(BaseModel):

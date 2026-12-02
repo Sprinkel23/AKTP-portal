@@ -1,4 +1,6 @@
+import base64
 import json
+import mimetypes
 import re
 import secrets
 import uuid
@@ -6,7 +8,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
@@ -1726,7 +1728,7 @@ def list_question_papers(current_user: User = Depends(require_roles(["teacher"])
             "staff_download_count": int(getattr(qp, "staff_download_count", 0) or 0),
             "share_code": qp.share_code,
             "quiz_link_enabled": bool(getattr(qp, "quiz_link_enabled", True)),
-            "quiz_url": f"https://aktp-portal.netlify.app/quiz/{qp.share_code}" if qp.share_code else None,
+            "quiz_url": f"https://aktp-backend-production.up.railway.app/quiz/{qp.share_code}" if qp.share_code else None,
             "questions": [
                 {
                     "id": q.id,
@@ -2957,7 +2959,17 @@ def teacher_delete_certificate(
 
 # ---------------- TEACHER <-> ADMIN SUPPORT CHAT ----------------
 
-def _serialize_chat_msg(m: PortalChatMessage) -> dict:
+def _serialize_chat_msg(m: PortalChatMessage, viewer_role: str = "teacher") -> dict:
+    att_kind = getattr(m, "attachment_kind", None)
+    att_name = getattr(m, "attachment_name", None)
+    att_mime = getattr(m, "attachment_mime", None)
+    att_data = getattr(m, "attachment_data", None)
+    has_file = bool(att_data)
+    q_code = getattr(m, "quiz_share_code", None)
+    q_title = getattr(m, "quiz_title", None)
+    q_id = getattr(m, "quiz_paper_id", None)
+    qp = getattr(m, "quiz_paper", None)
+    base_prefix = "/api/teacher/chat" if viewer_role == "teacher" else "/api/admin/chats"
     return {
         "id": m.id,
         "teacher_id": m.teacher_id,
@@ -2967,7 +2979,98 @@ def _serialize_chat_msg(m: PortalChatMessage) -> dict:
         "is_read": m.is_read_by_admin if m.sender_role == "teacher" else m.is_read_by_teacher,
         "created_at": m.created_at.isoformat(),
         "time_label": _fmt_ist(m.created_at),
+        "attachment_kind": att_kind,
+        "attachment_name": att_name,
+        "attachment_mime": att_mime,
+        "has_attachment": has_file,
+        "attachment_url": f"{base_prefix}/attachments/{m.id}" if has_file else None,
+        "attachment_preview_url": (
+            att_data
+            if (has_file and att_mime and att_mime.startswith("image/") and len(att_data or "") <= 350000)
+            else None
+        ),
+        "quiz_paper_id": q_id,
+        "quiz_share_code": q_code,
+        "quiz_title": q_title or (qp.title if qp else None),
+        "quiz_url": f"https://aktp-backend-production.up.railway.app/quiz/{q_code}" if q_code else None,
+        "quiz_total_marks": float(qp.total_marks) if qp else None,
+        "quiz_question_count": len(qp.questions) if qp else None,
+        "quiz_duration_minutes": int(qp.duration_minutes) if qp else None,
     }
+
+
+def _decode_chat_attachment(att_data: str, default_mime: str = "application/octet-stream") -> tuple[bytes, str]:
+    mime = default_mime
+    raw_b64 = att_data
+    if att_data.startswith("data:") and "," in att_data:
+        hdr, raw_b64 = att_data.split(",", 1)
+        if ";" in hdr:
+            mime = hdr[5:].split(";", 1)[0] or mime
+    return base64.b64decode(raw_b64), mime
+
+
+def _create_chat_message_impl(
+    db: Session,
+    *,
+    teacher: Teacher,
+    sender_user: User,
+    sender_role: str,
+    sender_name: str,
+    message_text: str = "",
+    quiz_paper_id: Optional[int] = None,
+    attachment_name: Optional[str] = None,
+    attachment_mime: Optional[str] = None,
+    attachment_data: Optional[str] = None,
+) -> PortalChatMessage:
+    msg_text = (message_text or "").strip()
+    att_kind = None
+    q_code = None
+    q_title = None
+    clean_att_name = (attachment_name or "").strip()[:240] or None
+    clean_att_mime = (attachment_mime or "").strip()[:115] or None
+    clean_att_data = attachment_data
+
+    if quiz_paper_id:
+        qp = db.query(QuestionPaper).filter(QuestionPaper.id == int(quiz_paper_id)).first()
+        if not qp:
+            raise HTTPException(status_code=404, detail="Selected quiz / question paper not found.")
+        if not qp.share_code:
+            qp.share_code = f"AKQZ-{secrets.token_hex(3).upper()}"
+        qp.quiz_link_enabled = True
+        att_kind = "QUIZ"
+        q_code = qp.share_code
+        q_title = qp.title
+        if not msg_text:
+            msg_text = f"Live Quiz Shared: {qp.title} ({qp.share_code})"
+    elif clean_att_data:
+        if len(clean_att_data) > 12_000_000:
+            raise HTTPException(status_code=400, detail="Attachment size exceeds 8 MB limit.")
+        if not clean_att_mime and clean_att_name:
+            clean_att_mime = mimetypes.guess_type(clean_att_name)[0] or "application/octet-stream"
+        att_kind = "IMAGE" if (clean_att_mime or "").startswith("image/") else "FILE"
+        if not msg_text:
+            msg_text = f"Shared file: {clean_att_name or 'attachment'}"
+    elif not msg_text:
+        raise HTTPException(status_code=400, detail="Enter a message, attach a file, or select a quiz.")
+
+    row = PortalChatMessage(
+        teacher_id=teacher.id,
+        sender_user_id=sender_user.id,
+        sender_role=sender_role,
+        sender_name=sender_name,
+        message=msg_text,
+        attachment_kind=att_kind,
+        attachment_name=clean_att_name,
+        attachment_mime=clean_att_mime,
+        attachment_data=clean_att_data,
+        quiz_paper_id=int(quiz_paper_id) if quiz_paper_id else None,
+        quiz_share_code=q_code,
+        quiz_title=q_title,
+        is_read_by_admin=(sender_role == "admin"),
+        is_read_by_teacher=(sender_role == "teacher"),
+    )
+    db.add(row)
+    return row
 
 
 @router.get("/chat")
@@ -2990,7 +3093,7 @@ def teacher_get_chat_messages(
     return {
         "teacher_id": t.id,
         "teacher_name": t.teacher_name,
-        "messages": [_serialize_chat_msg(m) for m in rows],
+        "messages": [_serialize_chat_msg(m, viewer_role="teacher") for m in rows],
     }
 
 
@@ -3001,29 +3104,82 @@ def teacher_send_chat_message(
     db: Session = Depends(get_db),
 ):
     t = _get_teacher(current_user, db)
-    msg_text = payload.message.strip()
-    if not msg_text:
-        raise HTTPException(status_code=400, detail="Message cannot be empty.")
-    row = PortalChatMessage(
-        teacher_id=t.id,
-        sender_user_id=current_user.id,
+    row = _create_chat_message_impl(
+        db,
+        teacher=t,
+        sender_user=current_user,
         sender_role="teacher",
         sender_name=t.teacher_name,
-        message=msg_text,
-        is_read_by_admin=False,
-        is_read_by_teacher=True,
+        message_text=payload.message,
+        quiz_paper_id=payload.quiz_paper_id,
+        attachment_name=payload.attachment_name,
+        attachment_mime=payload.attachment_mime,
+        attachment_data=payload.attachment_data,
     )
-    db.add(row)
     dispatch_group_workflow_event(
         db,
         event_type="TEACHER_CHAT_QUERY",
-        title="Teacher Query to Admin",
-        message=f"{t.teacher_name}: {msg_text[:180]}",
+        title="Teacher Live Chat Message",
+        message=f"{t.teacher_name}: {row.message[:180]}",
         entity_id=str(t.id),
     )
     db.commit()
     db.refresh(row)
-    return _serialize_chat_msg(row)
+    return _serialize_chat_msg(row, viewer_role="teacher")
+
+
+@router.post("/chat/upload")
+async def teacher_upload_chat_file(
+    file: UploadFile = File(...),
+    message: str = Form(""),
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(raw) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File must be 8 MB or smaller.")
+    mime = file.content_type or mimetypes.guess_type(file.filename or "")[0] or "application/octet-stream"
+    data_url = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+    row = _create_chat_message_impl(
+        db,
+        teacher=t,
+        sender_user=current_user,
+        sender_role="teacher",
+        sender_name=t.teacher_name,
+        message_text=message,
+        attachment_name=file.filename or "file",
+        attachment_mime=mime,
+        attachment_data=data_url,
+    )
+    dispatch_group_workflow_event(
+        db,
+        event_type="TEACHER_CHAT_FILE",
+        title="Teacher Shared File in Live Chat",
+        message=f"{t.teacher_name} sent '{row.attachment_name}' in live chat.",
+        entity_id=str(t.id),
+    )
+    db.commit()
+    db.refresh(row)
+    return _serialize_chat_msg(row, viewer_role="teacher")
+
+
+@router.get("/chat/attachments/{msg_id}")
+def teacher_download_chat_attachment(
+    msg_id: int,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    row = db.query(PortalChatMessage).filter(PortalChatMessage.id == msg_id, PortalChatMessage.teacher_id == t.id).first()
+    if not row or not getattr(row, "attachment_data", None):
+        raise HTTPException(status_code=404, detail="Chat attachment not found.")
+    raw, mime = _decode_chat_attachment(row.attachment_data, row.attachment_mime or "application/octet-stream")
+    fname = (row.attachment_name or f"chat_file_{row.id}").replace('"', "")
+    disp = "inline" if mime == "application/pdf" or mime.startswith("image/") else "attachment"
+    return Response(content=raw, media_type=mime, headers={"Content-Disposition": f'{disp}; filename="{fname}"'})
 
 
 @router.post("/valuation-sheet/pdf")
