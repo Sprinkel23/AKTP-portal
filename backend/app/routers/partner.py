@@ -34,6 +34,12 @@ def _verify_partner_dispatch(db: Session, dispatch_id: int, partner_user_id: int
     )
     if not disp or not disp.question_paper:
         raise HTTPException(status_code=404, detail="Dispatched question paper not found for your college/tuition account.")
+    qp = disp.question_paper
+    if qp.qpds_unlock_at and datetime.utcnow() < qp.qpds_unlock_at:
+        raise HTTPException(
+            status_code=423,
+            detail=f"QPDS Vault SEALED! Automatic unlock is scheduled for {_fmt_ist(qp.qpds_unlock_at)}.",
+        )
     supplied = (pin or "").strip()
     if not supplied or supplied != (disp.secure_pin or "").strip():
         raise HTTPException(status_code=403, detail="Invalid Secure PIN. Enter the exact PIN issued by AK Tuition Admin.")
@@ -87,6 +93,9 @@ def partner_list_question_papers(
             "question_count": len(qp.questions),
             "sent_at": d.sent_at.isoformat() if d.sent_at else None,
             "sent_at_label": _fmt_ist(d.sent_at),
+            "qpds_unlock_at": qp.qpds_unlock_at.isoformat() if qp.qpds_unlock_at else None,
+            "qpds_unlock_at_label": _fmt_ist(qp.qpds_unlock_at),
+            "qpds_is_sealed": bool(qp.qpds_unlock_at and datetime.utcnow() < qp.qpds_unlock_at),
             "downloaded_at": d.downloaded_at.isoformat() if d.downloaded_at else None,
             "downloaded_at_label": _fmt_ist(d.downloaded_at),
             "download_count": int(d.download_count or 0),

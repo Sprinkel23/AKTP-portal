@@ -1258,6 +1258,38 @@ def run_verification():
             headers=auth_header(admin_auth["access_token"]),
         ).status_code == 200
         assert client.get(f"/api/admin/question-papers/{adm_qp_id}/pdf", headers=auth_header(admin_auth["access_token"])).content.startswith(b"%PDF")
+
+        # Automatic QPDS workflow: Teacher sends to Admin -> Admin sets future QPDS lock (Staff/Partner get 423 Sealed) -> Unlock Now -> Staff downloads %PDF
+        t_send_adm = client.post(
+            f"/api/teacher/question-papers/{good_qp.json()['id']}/send-to-admin",
+            headers=auth_header(teacher_auth["access_token"]),
+        )
+        assert t_send_adm.status_code == 200 and t_send_adm.json()["qpds_sent_at_label"]
+        future_utc = (datetime.utcnow() + timedelta(hours=1)).isoformat() + "Z"
+        sealed_disp = client.post(
+            f"/api/admin/question-papers/{adm_qp_id}/qpds-dispatch",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"unlock_at": future_utc, "send_to_staff": True, "send_to_all_partners": False, "send_to_group": False},
+        )
+        assert sealed_disp.status_code == 200 and sealed_disp.json()["qpds_is_sealed"] is True
+        adm_pin = sealed_disp.json()["staff_download_pin"]
+        sealed_res = client.get(
+            f"/api/staff/question-papers/{adm_qp_id}/pdf?pin={adm_pin}",
+            headers=auth_header(staff_auth["access_token"]),
+        )
+        assert sealed_res.status_code == 423, sealed_res.text
+        unlocked_disp = client.post(
+            f"/api/admin/question-papers/{adm_qp_id}/qpds-dispatch",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"clear_schedule": True, "send_to_staff": False, "send_to_all_partners": False, "send_to_group": False},
+        )
+        assert unlocked_disp.status_code == 200 and unlocked_disp.json()["qpds_is_sealed"] is False
+        unlocked_pdf = client.get(
+            f"/api/staff/question-papers/{adm_qp_id}/pdf?pin={adm_pin}",
+            headers=auth_header(staff_auth["access_token"]),
+        )
+        assert unlocked_pdf.status_code == 200 and unlocked_pdf.content.startswith(b"%PDF")
+
         assert client.delete(f"/api/admin/question-papers/{adm_qp_id}", headers=auth_header(admin_auth["access_token"])).status_code == 200
 
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")

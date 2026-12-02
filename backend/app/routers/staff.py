@@ -558,6 +558,7 @@ def staff_list_question_papers(db: Session = Depends(get_db)):
         .all()
     )
     teacher_map = {t.id: t.teacher_name for t in db.query(Teacher).all()}
+    now_utc = datetime.utcnow()
     return [
         {
             "id": qp.id,
@@ -569,7 +570,7 @@ def staff_list_question_papers(db: Session = Depends(get_db)):
             "subject_code": qp.subject.code if qp.subject else f"AKQP-{qp.id}",
             "examination_id": qp.examination_id,
             "exam_name": qp.examination.name if qp.examination else qp.title,
-            "teacher_name": teacher_map.get(qp.teacher_id, "Faculty"),
+            "teacher_name": teacher_map.get(qp.teacher_id) or "Administrator (Controller)",
             "duration_minutes": qp.duration_minutes,
             "total_marks": float(qp.total_marks),
             "watermark_text": qp.watermark_text,
@@ -578,6 +579,9 @@ def staff_list_question_papers(db: Session = Depends(get_db)):
             "submitted_at_label": _fmt_ist(qp.created_at),
             "admin_approved": True,
             "approved_at_label": _fmt_ist(qp.approved_at) if qp.approved_at else None,
+            "qpds_unlock_at": qp.qpds_unlock_at.isoformat() if qp.qpds_unlock_at else None,
+            "qpds_unlock_at_label": _fmt_ist(qp.qpds_unlock_at) if qp.qpds_unlock_at else None,
+            "qpds_is_sealed": bool(qp.qpds_unlock_at and now_utc < qp.qpds_unlock_at),
             "pin_required": True,
             "staff_downloaded_at_label": _fmt_ist(qp.staff_downloaded_at) if qp.staff_downloaded_at else None,
             "staff_downloaded_by": qp.staff_downloaded_by,
@@ -619,6 +623,11 @@ def _verify_staff_qp_access(qp: Optional[QuestionPaper], pin: Optional[str]) -> 
         raise HTTPException(status_code=404, detail="Question paper not found.")
     if not getattr(qp, "admin_approved", False):
         raise HTTPException(status_code=403, detail="This question paper has not yet been approved and dispatched by the Administrator.")
+    if qp.qpds_unlock_at and datetime.utcnow() < qp.qpds_unlock_at:
+        raise HTTPException(
+            status_code=423,
+            detail=f"QPDS Vault SEALED! Automatic unlock is scheduled for {_fmt_ist(qp.qpds_unlock_at)}.",
+        )
     expected_pin = (qp.staff_download_pin or "").strip()
     supplied_pin = (pin or "").strip()
     if not expected_pin or supplied_pin != expected_pin:

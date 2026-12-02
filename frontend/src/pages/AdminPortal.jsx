@@ -196,6 +196,7 @@ export default function AdminPortal() {
   const [partnerDispatchResult, setPartnerDispatchResult] = useState(null);
   const [adminSchemeModal, setAdminSchemeModal] = useState(null);
   const [savingAdminScheme, setSavingAdminScheme] = useState(false);
+  const [qpdsScheduleMap, setQpdsScheduleMap] = useState({});
 
   const notify = (text, type = "success") => {
     setToast({ type, text });
@@ -1313,8 +1314,13 @@ export default function AdminPortal() {
                     <div className="flex items-center gap-1.5">
                       <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-navy-900">AKQP-{p.id}</span>
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${p.admin_approved ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
-                        {p.admin_approved ? "Approved & Sent" : "Pending Review"}
+                        {p.admin_approved ? "QPDS Approved" : "Queued in QPDS"}
                       </span>
+                      {p.qpds_unlock_at_label && (
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${p.qpds_is_sealed ? "bg-red-100 text-red-800" : "bg-blue-100 text-navy-900"}`}>
+                          {p.qpds_is_sealed ? `SEALED UNTIL ${p.qpds_unlock_at_label}` : `UNLOCKED ${p.qpds_unlock_at_label}`}
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
@@ -1506,6 +1512,69 @@ export default function AdminPortal() {
                         <KeyRound className="w-3.5 h-3.5" /> Generate New PIN
                       </button>
                     )}
+                  </div>
+
+                  {/* Automatic QPDS Vault & Batch Dispatch */}
+                  <div className="pt-2.5 mt-2 border-t border-indigo-200 bg-indigo-50/60 p-3 rounded-xl space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-indigo-950">
+                      <span>QPDS Automatic Delivery System (Staff + All Colleges + Group)</span>
+                      {p.qpds_sent_at_label && <span className="text-indigo-700">Queued: {p.qpds_sent_at_label}</span>}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        type="datetime-local"
+                        value={qpdsScheduleMap[p.id] || ""}
+                        onChange={(e) => setQpdsScheduleMap({ ...qpdsScheduleMap, [p.id]: e.target.value })}
+                        className="rounded-lg border px-2.5 py-1.5 text-xs bg-white"
+                        title="Optional QPDS Auto-Unlock Time (leave blank for immediate unlock)"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const rawTime = qpdsScheduleMap[p.id] || "";
+                            const res = await api.post(`/api/admin/question-papers/${p.id}/qpds-dispatch`, {
+                              unlock_at: rawTime ? new Date(rawTime).toISOString() : null,
+                              clear_schedule: !rawTime,
+                              send_to_staff: true,
+                              send_to_all_partners: true,
+                              send_to_group: true,
+                            });
+                            notify(res.data.message);
+                            setQpGroupResult({
+                              id: p.id,
+                              staff_download_pin: res.data.staff_download_pin,
+                              whatsapp_group_share_url: res.data.whatsapp_group_share_url,
+                              group_message_text: res.data.message,
+                            });
+                            loadAll();
+                          } catch (err) {
+                            notify(err.response?.data?.detail || "QPDS Auto-Dispatch failed.", "error");
+                          }
+                        }}
+                        className="flex-1 min-w-[180px] px-3 py-1.5 rounded-lg bg-[#081B4B] hover:bg-blue-900 text-white text-xs font-bold"
+                      >
+                        Auto-Run QPDS (Deliver Now / Scheduled)
+                      </button>
+                      {p.qpds_is_sealed && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await api.post(`/api/admin/question-papers/${p.id}/qpds-dispatch`, {
+                              clear_schedule: true,
+                              send_to_staff: false,
+                              send_to_all_partners: false,
+                              send_to_group: false,
+                            });
+                            notify(res.data.message);
+                            loadAll();
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold"
+                        >
+                          Unlock Now
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Separate Download & Secure PIN for Another College / External Tuition */}

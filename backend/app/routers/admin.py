@@ -68,6 +68,7 @@ from app.schemas import (
     PartnerAccountCreate,
     PaymentCreate,
     PublishAllResultsRequest,
+    QpdsDispatchRequest,
     QuestionPaperAdminApproveRequest,
     QuestionPaperCreate,
     ResultApprovalAction,
@@ -2953,6 +2954,10 @@ def admin_list_question_papers(db: Session = Depends(get_db)):
             "submitted_at_label": _fmt_ist(qp.created_at),
             "admin_approved": bool(getattr(qp, "admin_approved", False)),
             "approved_at_label": _fmt_ist(qp.approved_at) if getattr(qp, "approved_at", None) else None,
+            "qpds_sent_at_label": _fmt_ist(qp.qpds_sent_at) if getattr(qp, "qpds_sent_at", None) else _fmt_ist(qp.created_at),
+            "qpds_unlock_at": qp.qpds_unlock_at.isoformat() if getattr(qp, "qpds_unlock_at", None) else None,
+            "qpds_unlock_at_label": _fmt_ist(qp.qpds_unlock_at) if getattr(qp, "qpds_unlock_at", None) else None,
+            "qpds_is_sealed": bool(getattr(qp, "qpds_unlock_at", None) and datetime.utcnow() < qp.qpds_unlock_at),
             "staff_download_pin": getattr(qp, "staff_download_pin", None),
             "staff_downloaded_at_label": _fmt_ist(qp.staff_downloaded_at) if getattr(qp, "staff_downloaded_at", None) else None,
             "staff_downloaded_by": getattr(qp, "staff_downloaded_by", None),
@@ -3051,6 +3056,174 @@ def admin_toggle_quiz_link(
     if not qp:
         raise HTTPException(status_code=404, detail="Question paper not found.")
     return _toggle_quiz_link_impl(qp, enable, current_user.full_name or "Admin", db)
+
+
+@router.post("/question-papers/{paper_id}/qpds-dispatch")
+def admin_qpds_auto_dispatch(
+    paper_id: int,
+    payload: QpdsDispatchRequest,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    """Automatic QPDS (Question Paper Delivery System) Vault & Batch Delivery to Staff + All Partner Colleges + Group."""
+    from urllib.parse import quote
+    from app.routers.teacher import _to_naive_utc
+
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+
+    now_utc = datetime.utcnow()
+    if payload.clear_schedule:
+        qp.qpds_unlock_at = None
+    elif payload.unlock_at is not None:
+        qp.qpds_unlock_at = _to_naive_utc(payload.unlock_at)
+
+    if not qp.qpds_sent_at:
+        qp.qpds_sent_at = now_utc
+    if not qp.staff_download_pin or payload.regenerate_pins:
+        qp.staff_download_pin = "".join(secrets.choice("0123456789") for _ in range(6))
+    qp.admin_approved = True
+    qp.approved_by_user_id = current_user.id
+    qp.approved_at = now_utc
+    db.flush()
+
+    unlock_label = _fmt_ist(qp.qpds_unlock_at) if qp.qpds_unlock_at else "UNLOCKED IMMEDIATELY"
+    cls_lbl = f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else ""
+    sb_lbl = qp.subject.name if qp.subject else ""
+
+    staff_dispatches = []
+    if payload.send_to_staff:
+        staff_role = db.query(Role).filter(Role.name == "staff").first()
+        staff_users = db.query(User).filter(User.role_id == staff_role.id, User.is_active == True).all() if staff_role else []
+        staff_msg = (
+            f"AK TUITION QPDS — QUESTION PAPER DISPATCH\n"
+            f"Paper: {qp.title} (AKQP-{qp.id})\n"
+            f"Class/Subject: {cls_lbl} • {sb_lbl}\n"
+            f"QPDS Unlock Window: {unlock_label}\n"
+            f"Secure Staff PIN: {qp.staff_download_pin}\n"
+            f"Staff Portal: https://aktp-backend-production.up.railway.app/login/staff"
+        )
+        seen_s = set()
+        ts = int(now_utc.timestamp())
+        for su in staff_users:
+            if not su.phone:
+                continue
+            tail = "".join(ch for ch in su.phone if ch.isdigit())[-10:]
+            if not tail or tail in seen_s:
+                continue
+            seen_s.add(tail)
+            send_notification(
+                db,
+                recipient_phone=su.phone.strip(),
+                channel="WHATSAPP",
+                notification_type="QPDS_STAFF_DISPATCH",
+                message=staff_msg,
+                dedup_key=f"QPDS_STF_{qp.id}_{tail}_{ts}",
+                recipient_user_id=su.id,
+            )
+            staff_dispatches.append({"target": su.full_name, "phone": su.phone.strip(), **build_direct_links(su.phone.strip(), staff_msg)})
+
+    partner_dispatches_out = []
+    if payload.send_to_all_partners:
+        prt_role = db.query(Role).filter(Role.name == "partner").first()
+        prt_users = db.query(User).filter(User.role_id == prt_role.id, User.is_active == True).all() if prt_role else []
+        for pu in prt_users:
+            disp = (
+                db.query(PartnerPaperDispatch)
+                .filter(PartnerPaperDispatch.question_paper_id == qp.id, PartnerPaperDispatch.partner_user_id == pu.id)
+                .first()
+            )
+            if not disp:
+                pin = "".join(secrets.choice("0123456789") for _ in range(6))
+                disp = PartnerPaperDispatch(
+                    question_paper_id=qp.id,
+                    partner_user_id=pu.id,
+                    college_name=pu.full_name,
+                    secure_pin=pin,
+                    sent_at=now_utc,
+                    sent_by_user_id=current_user.id,
+                )
+                db.add(disp)
+                db.flush()
+            else:
+                if payload.regenerate_pins or not disp.secure_pin:
+                    disp.secure_pin = "".join(secrets.choice("0123456789") for _ in range(6))
+                disp.sent_at = now_utc
+                disp.college_name = pu.full_name
+                disp.sent_by_user_id = current_user.id
+
+            p_msg = (
+                f"AK TUITION QPDS — PARTNER COLLEGE DISPATCH\n"
+                f"To: {pu.full_name} ({pu.username})\n"
+                f"Paper: {qp.title} (AKQP-{qp.id})\n"
+                f"Class/Subject: {cls_lbl} • {sb_lbl}\n"
+                f"QPDS Unlock Window: {unlock_label}\n"
+                f"Secure Partner PIN: {disp.secure_pin}\n"
+                f"Partner Portal: https://aktp-backend-production.up.railway.app/login/partner"
+            )
+            links = build_direct_links(pu.phone.strip(), p_msg) if pu.phone else {}
+            if pu.phone:
+                send_notification(
+                    db,
+                    recipient_phone=pu.phone.strip(),
+                    channel="WHATSAPP",
+                    notification_type="QPDS_PARTNER_DISPATCH",
+                    message=p_msg,
+                    dedup_key=f"QPDS_PRT_{qp.id}_{pu.id}_{int(now_utc.timestamp())}",
+                    recipient_user_id=pu.id,
+                )
+            partner_dispatches_out.append({
+                "id": disp.id,
+                "college_name": disp.college_name,
+                "secure_pin": disp.secure_pin,
+                "sent_at_label": _fmt_ist(disp.sent_at),
+                **links,
+            })
+
+    grp_text = (
+        f"AK TUITION QPDS AUTOMATED DELIVERY\n"
+        f"Paper: {qp.title} (AKQP-{qp.id})\n"
+        f"Class/Subject: {cls_lbl} • {sb_lbl}\n"
+        f"Status: {unlock_label}\n"
+        f"Staff PIN: {qp.staff_download_pin}\n"
+        f"Staff Portal: https://aktp-backend-production.up.railway.app/login/staff\n"
+        f"Partner Portal: https://aktp-backend-production.up.railway.app/login/partner"
+    )
+    if payload.send_to_group:
+        dispatch_group_workflow_event(
+            db,
+            event_type="QPDS_BATCH_DISPATCH",
+            title=f"QPDS Dispatched: AKQP-{qp.id}",
+            message=grp_text,
+            entity_id=str(qp.id),
+        )
+
+    log_audit(
+        db,
+        current_user.id,
+        "ADMIN_QPDS_AUTO_DISPATCH",
+        "question_paper",
+        str(qp.id),
+        {"unlock_at": unlock_label, "partner_count": len(partner_dispatches_out), "staff_count": len(staff_dispatches)},
+        request,
+    )
+    db.commit()
+    return {
+        "id": qp.id,
+        "staff_download_pin": qp.staff_download_pin,
+        "qpds_unlock_at": qp.qpds_unlock_at.isoformat() if qp.qpds_unlock_at else None,
+        "qpds_unlock_at_label": _fmt_ist(qp.qpds_unlock_at) if qp.qpds_unlock_at else None,
+        "qpds_is_sealed": bool(qp.qpds_unlock_at and now_utc < qp.qpds_unlock_at),
+        "partner_dispatches": partner_dispatches_out,
+        "staff_dispatches": staff_dispatches,
+        "whatsapp_group_share_url": f"https://wa.me/?text={quote(grp_text)}",
+        "message": (
+            f"QPDS Automatic Dispatch Armed for AKQP-{qp.id}! "
+            f"Staff PIN: {qp.staff_download_pin} | Partner Colleges Sent: {len(partner_dispatches_out)} | Unlock: {unlock_label}"
+        ),
+    }
 
 
 @router.post("/question-papers/{paper_id}/approve")

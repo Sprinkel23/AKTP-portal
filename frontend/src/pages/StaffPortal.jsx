@@ -950,9 +950,14 @@ export default function StaffPortal() {
                 <div key={p.id} className="bg-white rounded-2xl p-5 shadow-sm border flex flex-col justify-between gap-3">
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-[#081B4B]">AKQP-{p.id}</span>
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 uppercase">Admin Approved</span>
+                        {p.qpds_unlock_at_label && (
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded uppercase ${p.qpds_is_sealed ? "bg-red-100 text-red-800" : "bg-indigo-100 text-indigo-800"}`}>
+                            {p.qpds_is_sealed ? `QPDS SEALED UNTIL ${p.qpds_unlock_at_label}` : `QPDS UNLOCKED`}
+                          </span>
+                        )}
                       </div>
                       <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
                         <Clock className="w-3.5 h-3.5" /> Approved: {p.approved_at_label || p.submitted_at_label}

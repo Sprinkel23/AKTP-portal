@@ -30,6 +30,8 @@ async def lifespan(app: FastAPI):
             "ALTER TABLE question_papers ADD COLUMN IF NOT EXISTS staff_download_count INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE question_papers ADD COLUMN IF NOT EXISTS share_code VARCHAR(32)",
             "ALTER TABLE question_papers ADD COLUMN IF NOT EXISTS quiz_link_enabled BOOLEAN NOT NULL DEFAULT TRUE",
+            "ALTER TABLE question_papers ADD COLUMN IF NOT EXISTS qpds_sent_at TIMESTAMP",
+            "ALTER TABLE question_papers ADD COLUMN IF NOT EXISTS qpds_unlock_at TIMESTAMP",
             "ALTER TABLE questions ADD COLUMN IF NOT EXISTS diagram_spec JSON",
             "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS image_path TEXT",
             "ALTER TABLE announcements ADD COLUMN IF NOT EXISTS reference_number VARCHAR(64)",

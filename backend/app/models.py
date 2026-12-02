@@ -349,6 +349,8 @@ class QuestionPaper(Base):
     staff_downloaded_at = Column(DateTime, nullable=True)
     staff_downloaded_by = Column(String(120), nullable=True)
     staff_download_count = Column(Integer, default=0, nullable=False)
+    qpds_sent_at = Column(DateTime, nullable=True)
+    qpds_unlock_at = Column(DateTime, nullable=True)
     share_code = Column(String(32), unique=True, nullable=True, index=True)
     quiz_link_enabled = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

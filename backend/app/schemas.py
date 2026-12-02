@@ -260,6 +260,8 @@ class QuestionPaperCreate(BaseModel):
     auto_evaluate_mcq: bool = True
     allow_result_view: bool = True
     quiz_link_enabled: bool = True
+    qpds_auto_send: bool = True
+    qpds_unlock_at: Optional[datetime] = None
     questions: List[QuestionInput]
 
 
@@ -284,6 +286,15 @@ class QuestionPaperAdminApproveRequest(BaseModel):
     send_notifications: bool = True
     staff_phone: Optional[str] = None
     remarks: Optional[str] = None
+
+
+class QpdsDispatchRequest(BaseModel):
+    unlock_at: Optional[datetime] = None
+    clear_schedule: bool = False
+    send_to_staff: bool = True
+    send_to_all_partners: bool = True
+    send_to_group: bool = True
+    regenerate_pins: bool = False
 
 
 class PartnerAccountCreate(BaseModel):

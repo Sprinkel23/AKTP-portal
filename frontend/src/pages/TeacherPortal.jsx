@@ -142,6 +142,8 @@ export default function TeacherPortal() {
     auto_evaluate_mcq: true,
     allow_result_view: true,
     quiz_link_enabled: true,
+    qpds_auto_send: true,
+    qpds_unlock_at: "",
     questions: [
       {
         question_type: "MCQ",
@@ -1689,6 +1691,7 @@ export default function TeacherPortal() {
                   duration_minutes: Number(qpForm.duration_minutes) || 60,
                   total_marks: computedTotal > 0 ? computedTotal : Number(qpForm.total_marks),
                   watermark_text: (qpForm.watermark_text || "").trim() || "AK • EXAM",
+                  qpds_unlock_at: qpForm.qpds_unlock_at ? new Date(qpForm.qpds_unlock_at).toISOString() : null,
                   questions: validQuestions.map((q, i) => ({
                     ...q,
                     question_text: q.question_text.trim(),
@@ -1781,6 +1784,23 @@ export default function TeacherPortal() {
                 />
                 Show Scorecard After Teacher Verification
               </label>
+              <label className="inline-flex items-center gap-2 font-bold text-indigo-800 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(qpForm.qpds_auto_send)}
+                  onChange={(e) => setQpForm({ ...qpForm, qpds_auto_send: e.target.checked })}
+                />
+                Auto-Send to Admin Portal (QPDS) on Save
+              </label>
+              <div className="flex items-center gap-1.5 ml-auto">
+                <span className="font-semibold text-slate-600">QPDS Unlock (Optional):</span>
+                <input
+                  type="datetime-local"
+                  value={qpForm.qpds_unlock_at || ""}
+                  onChange={(e) => setQpForm({ ...qpForm, qpds_unlock_at: e.target.value })}
+                  className="rounded border px-2 py-1 text-xs bg-white"
+                />
+              </div>
             </div>
 
             <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-3 text-xs">
@@ -2135,6 +2155,25 @@ export default function TeacherPortal() {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2 mb-1">
                     <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-blue-50 text-navy-900">AKQP-{p.id}</span>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                        p.admin_approved
+                          ? p.qpds_is_sealed
+                            ? "bg-amber-50 text-amber-800 border-amber-300"
+                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : p.qpds_sent_at_label
+                          ? "bg-indigo-50 text-indigo-800 border-indigo-200"
+                          : "bg-slate-100 text-slate-600 border-slate-200"
+                      }`}
+                    >
+                      {p.admin_approved
+                        ? p.qpds_is_sealed
+                          ? `QPDS Armed • Unlocks ${p.qpds_unlock_at_label}`
+                          : "QPDS Approved & Unlocked"
+                        : p.qpds_sent_at_label
+                        ? "Sent to Admin QPDS"
+                        : "Draft (Not Sent to Admin)"}
+                    </span>
                     {p.share_code && (
                       <span
                         className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${
@@ -2204,6 +2243,21 @@ export default function TeacherPortal() {
                     className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 text-white text-xs font-semibold"
                   >
                     <Download className="w-3.5 h-3.5" /> QP PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await api.post(`/api/teacher/question-papers/${p.id}/send-to-admin`);
+                        notify(res.data.message);
+                        await loadAll();
+                      } catch (err) {
+                        notify(err.response?.data?.detail || "Could not send to Admin Portal.", "error");
+                      }
+                    }}
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-semibold"
+                  >
+                    {p.qpds_sent_at_label ? "Re-Send to Admin QPDS" : "Send to Admin Portal"}
                   </button>
                   <button
                     type="button"

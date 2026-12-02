@@ -101,6 +101,14 @@ SUPPORTED_QUESTION_TYPES = {
 }
 
 
+def _to_naive_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if not dt:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
+
+
 def _get_teacher(current_user: User, db: Session) -> Teacher:
     t = db.query(Teacher).filter(Teacher.user_id == current_user.id).first()
     if not t:
@@ -1607,6 +1615,13 @@ def list_question_papers(current_user: User = Depends(require_roles(["teacher"])
             "is_online_test": qp.is_online_test,
             "is_published": qp.is_published,
             "allow_result_view": qp.allow_result_view,
+            "admin_approved": bool(getattr(qp, "admin_approved", False)),
+            "approved_at_label": _fmt_ist(qp.approved_at) if getattr(qp, "approved_at", None) else None,
+            "qpds_sent_at_label": _fmt_ist(qp.qpds_sent_at) if getattr(qp, "qpds_sent_at", None) else None,
+            "qpds_unlock_at": qp.qpds_unlock_at.isoformat() if getattr(qp, "qpds_unlock_at", None) else None,
+            "qpds_unlock_at_label": _fmt_ist(qp.qpds_unlock_at) if getattr(qp, "qpds_unlock_at", None) else None,
+            "qpds_is_sealed": bool(getattr(qp, "qpds_unlock_at", None) and datetime.utcnow() < qp.qpds_unlock_at),
+            "staff_download_count": int(getattr(qp, "staff_download_count", 0) or 0),
             "share_code": qp.share_code,
             "quiz_link_enabled": bool(getattr(qp, "quiz_link_enabled", True)),
             "quiz_url": f"https://aktp-portal.netlify.app/quiz/{qp.share_code}" if qp.share_code else None,
@@ -1810,6 +1825,9 @@ def _create_question_paper_impl(
 
     share_code = f"AKQZ-{secrets.token_hex(3).upper()}"
     staff_pin = "".join(secrets.choice("0123456789") for _ in range(6)) if auto_approve_admin else None
+    now_utc = datetime.utcnow()
+    qpds_sent = now_utc if (payload.qpds_auto_send or auto_approve_admin) else None
+    unlock_naive = _to_naive_utc(payload.qpds_unlock_at)
     qp = QuestionPaper(
         title=payload.title.strip() or f"{subj.name} Question Paper",
         class_id=payload.class_id,
@@ -1830,8 +1848,10 @@ def _create_question_paper_impl(
         quiz_link_enabled=payload.quiz_link_enabled,
         admin_approved=auto_approve_admin,
         approved_by_user_id=current_user.id if auto_approve_admin else None,
-        approved_at=datetime.utcnow() if auto_approve_admin else None,
+        approved_at=now_utc if auto_approve_admin else None,
         staff_download_pin=staff_pin,
+        qpds_sent_at=qpds_sent,
+        qpds_unlock_at=unlock_naive,
     )
     db.add(qp)
     db.flush()
@@ -1861,12 +1881,12 @@ def _create_question_paper_impl(
                 is_correct=opt.is_correct,
             ))
 
-    if qp.is_published:
+    if qp.qpds_sent_at or qp.is_published:
         dispatch_group_workflow_event(
             db,
-            event_type="QUESTION_PAPER_CREATED",
-            title="New Question Paper / Online Test",
-            message=f"{creator_label} published '{qp.title}' ({qp.total_marks} Marks, {qp.duration_minutes} mins).",
+            event_type="QP_SENT_TO_ADMIN_QPDS" if qp.qpds_sent_at else "QUESTION_PAPER_CREATED",
+            title="New Question Paper Sent to Admin QPDS",
+            message=f"{creator_label} sent '{qp.title}' ({qp.total_marks} Marks, {qp.duration_minutes} mins) to Admin QPDS Portal.",
             entity_id=str(qp.id),
         )
     log_audit(db, current_user.id, "CREATE_QUESTION_PAPER", "question_paper", str(qp.id), {"title": qp.title}, request)
@@ -1879,6 +1899,40 @@ def _create_question_paper_impl(
         "quiz_link_enabled": bool(qp.quiz_link_enabled),
         "quiz_url": f"https://aktp-backend-production.up.railway.app/quiz/{qp.share_code}" if qp.share_code else None,
         "staff_download_pin": qp.staff_download_pin,
+        "qpds_sent_at_label": _fmt_ist(qp.qpds_sent_at) if qp.qpds_sent_at else None,
+        "qpds_unlock_at_label": _fmt_ist(qp.qpds_unlock_at) if qp.qpds_unlock_at else None,
+    }
+
+
+@router.post("/question-papers/{paper_id}/send-to-admin")
+def teacher_send_qp_to_admin_qpds(
+    paper_id: int,
+    unlock_at: Optional[datetime] = None,
+    request: Request = None,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id, QuestionPaper.teacher_id == t.id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    qp.qpds_sent_at = datetime.utcnow()
+    if unlock_at is not None:
+        qp.qpds_unlock_at = _to_naive_utc(unlock_at)
+    dispatch_group_workflow_event(
+        db,
+        event_type="TEACHER_QP_SENT_TO_ADMIN",
+        title=f"QP Submitted to Admin QPDS (AKQP-{qp.id})",
+        message=f"{t.teacher_name} sent '{qp.title}' ({qp.school_class.name if qp.school_class else ''}) to Admin Portal QPDS.",
+        entity_id=str(qp.id),
+    )
+    log_audit(db, current_user.id, "TEACHER_SEND_QP_TO_ADMIN", "question_paper", str(qp.id), {"sent_at": _fmt_ist(qp.qpds_sent_at)}, request)
+    db.commit()
+    return {
+        "id": qp.id,
+        "qpds_sent_at_label": _fmt_ist(qp.qpds_sent_at),
+        "qpds_unlock_at_label": _fmt_ist(qp.qpds_unlock_at) if qp.qpds_unlock_at else None,
+        "message": f"Question paper AKQP-{qp.id} sent cleanly to Admin Portal QPDS Vault!",
     }
 
 

@@ -52,6 +52,8 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
     auto_evaluate_mcq: true,
     allow_result_view: true,
     quiz_link_enabled: true,
+    qpds_auto_send: true,
+    qpds_unlock_at: "",
     questions: [
       {
         question_type: "MCQ",
@@ -195,6 +197,7 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
         duration_minutes: Number(qpForm.duration_minutes) || 60,
         total_marks: computedTotal > 0 ? computedTotal : Number(qpForm.total_marks),
         watermark_text: (qpForm.watermark_text || "").trim() || "AK • EXAM",
+        qpds_unlock_at: qpForm.qpds_unlock_at ? new Date(qpForm.qpds_unlock_at).toISOString() : null,
         questions: validQs.map((q, i) => ({
           ...q,
           question_text: q.question_text.trim(),
@@ -346,6 +349,15 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
               />
               Enable Direct Quiz Share Link (/quiz/AKQZ-...)
             </label>
+            <div className="flex items-center gap-2 ml-auto">
+              <span className="font-bold text-[#081B4B]">QPDS Auto-Unlock Time (blank = Instant):</span>
+              <input
+                type="datetime-local"
+                value={qpForm.qpds_unlock_at || ""}
+                onChange={(e) => setQpForm({ ...qpForm, qpds_unlock_at: e.target.value })}
+                className="rounded border px-2 py-1 text-xs bg-white"
+              />
+            </div>
           </div>
 
           {/* Gemini AI + Chat Prompt + 1st/2nd Std Visual Diagram Generator */}
