@@ -184,6 +184,10 @@ export default function AdminPortal() {
   const [delRecords, setDelRecords] = useState([]);
   const [delRecordId, setDelRecordId] = useState("");
   const [delLoading, setDelLoading] = useState(false);
+  const [selectedStudentIds, setSelectedStudentIds] = useState([]);
+  const [selectedDelIds, setSelectedDelIds] = useState([]);
+  const [delSearch, setDelSearch] = useState("");
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [chatThreads, setChatThreads] = useState([]);
   const [selectedChatTeacher, setSelectedChatTeacher] = useState(null);
   const [selectedChatMessages, setSelectedChatMessages] = useState([]);
@@ -263,6 +267,7 @@ export default function AdminPortal() {
       const list = r.data || [];
       setDelRecords(list);
       setDelRecordId(list[0] ? String(list[0].id) : "");
+      setSelectedDelIds([]);
     } catch {
       setDelRecords([]);
       setDelRecordId("");
@@ -747,10 +752,123 @@ export default function AdminPortal() {
             </button>
           </div>
 
+          <div className="bg-red-50/70 border border-red-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 font-bold text-navy-900 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={
+                    filteredStudents.length > 0 &&
+                    filteredStudents.every((s) => selectedStudentIds.includes(s.id))
+                  }
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      setSelectedStudentIds(filteredStudents.map((s) => s.id));
+                    } else {
+                      setSelectedStudentIds([]);
+                    }
+                  }}
+                />
+                Select All Visible ({filteredStudents.length})
+              </label>
+              <span className="font-semibold text-slate-600">
+                {selectedStudentIds.length} Selected
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {selectedStudentIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedStudentIds([])}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-semibold"
+                >
+                  Clear Selection
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={selectedStudentIds.length === 0 || bulkDeleting}
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      `Permanently DELETE ${selectedStudentIds.length} selected student(s) and all their marks, fees, receipts, and attendance?`
+                    )
+                  )
+                    return;
+                  setBulkDeleting(true);
+                  try {
+                    const res = await api.post("/api/admin/records/bulk-delete", {
+                      record_type: "student",
+                      ids: selectedStudentIds,
+                      delete_all: false,
+                    });
+                    notify(res.data.message);
+                    setSelectedStudentIds([]);
+                    await loadAll();
+                  } catch (err) {
+                    notify(err.response?.data?.detail || "Bulk student deletion failed.", "error");
+                  } finally {
+                    setBulkDeleting(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete Selected ({selectedStudentIds.length})
+              </button>
+              <button
+                type="button"
+                disabled={students.length === 0 || bulkDeleting}
+                onClick={async () => {
+                  if (
+                    !window.confirm(
+                      `WARNING: Permanently DELETE ALL ${students.length} students and their academic records from the database? This cannot be undone.`
+                    )
+                  )
+                    return;
+                  setBulkDeleting(true);
+                  try {
+                    const res = await api.post("/api/admin/records/bulk-delete", {
+                      record_type: "student",
+                      ids: [],
+                      delete_all: true,
+                    });
+                    notify(res.data.message);
+                    setSelectedStudentIds([]);
+                    await loadAll();
+                  } catch (err) {
+                    notify(err.response?.data?.detail || "Delete all students failed.", "error");
+                  } finally {
+                    setBulkDeleting(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-red-900 hover:bg-black text-white font-bold disabled:opacity-50"
+              >
+                <Trash2 className="w-3.5 h-3.5" /> Delete ALL Students
+              </button>
+            </div>
+          </div>
+
           <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-navy-900 text-white text-xs uppercase">
                 <tr>
+                  <th className="p-3 text-center w-10">
+                    <input
+                      type="checkbox"
+                      aria-label="Select All Students"
+                      checked={
+                        filteredStudents.length > 0 &&
+                        filteredStudents.every((s) => selectedStudentIds.includes(s.id))
+                      }
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setSelectedStudentIds(filteredStudents.map((s) => s.id));
+                        } else {
+                          setSelectedStudentIds([]);
+                        }
+                      }}
+                    />
+                  </th>
                   <th className="p-3 text-left">ID</th>
                   <th className="p-3 text-left">Student</th>
                   <th className="p-3 text-left">Class</th>
@@ -762,7 +880,20 @@ export default function AdminPortal() {
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {filteredStudents.map((st) => (
-                  <tr key={st.id} className="hover:bg-blue-50/40">
+                  <tr key={st.id} className={`hover:bg-blue-50/40 ${selectedStudentIds.includes(st.id) ? "bg-red-50/50" : ""}`}>
+                    <td className="p-3 text-center">
+                      <input
+                        type="checkbox"
+                        checked={selectedStudentIds.includes(st.id)}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedStudentIds((prev) => (prev.includes(st.id) ? prev : [...prev, st.id]));
+                          } else {
+                            setSelectedStudentIds((prev) => prev.filter((x) => x !== st.id));
+                          }
+                        }}
+                      />
+                    </td>
                     <td className="p-3 font-mono font-bold text-royal-700">{st.student_code}</td>
                     <td className="p-3">
                       <div className="flex items-center gap-2.5">
@@ -3182,90 +3313,246 @@ export default function AdminPortal() {
         </div>
       )}
 
-      {/* UNIVERSAL RECORD DELETE BY DROPDOWN */}
-      {tab === "delete_records" && (
-        <div className="space-y-5">
-          <div className="bg-white rounded-2xl p-6 shadow-sm border space-y-4">
-            <div>
-              <h3 className="font-bold text-navy-900 text-lg">Delete Any Record from Database (Dropdown Manager)</h3>
-              <p className="text-xs text-slate-600">
-                Select any record category below, choose the exact item from the live PostgreSQL dropdown, and permanently delete it.
-              </p>
-            </div>
-            <div className="grid sm:grid-cols-2 gap-4 text-sm">
+      {/* UNIVERSAL RECORD DELETE: SELECT ANY ONE OR SELECT ALL */}
+      {tab === "delete_records" && (() => {
+        const filteredDelRecords = delRecords.filter((rec) =>
+          (rec.label || "").toLowerCase().includes(delSearch.trim().toLowerCase())
+        );
+        const allDelChecked =
+          filteredDelRecords.length > 0 &&
+          filteredDelRecords.every((rec) => selectedDelIds.includes(rec.id));
+        return (
+          <div className="space-y-5">
+            <div className="bg-white rounded-2xl p-6 shadow-sm border space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">1. Select Record Category</label>
-                <select
-                  value={delType}
-                  onChange={(e) => setDelType(e.target.value)}
-                  className="w-full rounded-xl border px-3 py-2.5 bg-white font-semibold"
-                >
-                  <option value="student">Students (Permanent Delete)</option>
-                  <option value="question_paper">Question Papers</option>
-                  <option value="examination">Examinations &amp; Marks</option>
-                  <option value="revaluation">Revaluation / Scanned Copy Requests</option>
-                  <option value="certificate">Student Certificates</option>
-                  <option value="announcement">Official Circulars &amp; News</option>
-                  <option value="payment">Fee Payments &amp; Receipts</option>
-                  <option value="salary">Teacher Salary Payouts</option>
-                  <option value="teacher">Teachers</option>
-                  <option value="staff">Staff Accounts</option>
-                  <option value="notification">Notification / SMS / WhatsApp Logs</option>
-                  <option value="attendance">Student Attendance Records</option>
-                  <option value="teacher_attendance">Teacher Attendance Records</option>
-                  <option value="subject">Subjects</option>
-                  <option value="class">Classes</option>
-                </select>
+                <h3 className="font-bold text-navy-900 text-lg">Delete Any Data or Students (Select One, Multi-Select, or Select All)</h3>
+                <p className="text-xs text-slate-600">
+                  Choose any data category below. You can delete a single item using the dropdown or row Delete button, OR check multiple / Select All and delete cleanly in one click.
+                </p>
               </div>
-              <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">
-                  2. Select Record to Delete ({delLoading ? "Loading..." : `${delRecords.length} found`})
-                </label>
-                <select
-                  value={delRecordId}
-                  onChange={(e) => setDelRecordId(e.target.value)}
-                  className="w-full rounded-xl border px-3 py-2.5 bg-white"
+              <div className="grid sm:grid-cols-2 gap-4 text-sm">
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">1. Select Data / Record Category</label>
+                  <select
+                    value={delType}
+                    onChange={(e) => {
+                      setDelType(e.target.value);
+                      setDelSearch("");
+                      setSelectedDelIds([]);
+                    }}
+                    className="w-full rounded-xl border px-3 py-2.5 bg-white font-semibold"
+                  >
+                    <option value="student">Students &amp; All Student Details (Permanent Delete)</option>
+                    <option value="question_paper">Question Papers &amp; Quizzes</option>
+                    <option value="examination">Examinations &amp; Marks</option>
+                    <option value="mark">Individual Subject Marks</option>
+                    <option value="quiz_attempt">Student Quiz Attempts</option>
+                    <option value="revaluation">Revaluation / Scanned Copy Requests</option>
+                    <option value="certificate">Student Certificates</option>
+                    <option value="announcement">Official Circulars &amp; News</option>
+                    <option value="payment">Fee Payments &amp; Receipts</option>
+                    <option value="salary">Teacher Salary Payouts</option>
+                    <option value="teacher">Teachers</option>
+                    <option value="staff">Staff Accounts</option>
+                    <option value="partner">Partner Colleges / External Tuitions</option>
+                    <option value="notification">Notification / SMS / WhatsApp Logs</option>
+                    <option value="chat">Teacher-Admin Live Chat Messages</option>
+                    <option value="attendance">Student Attendance Records</option>
+                    <option value="teacher_attendance">Teacher Attendance Records</option>
+                    <option value="subject">Subjects</option>
+                    <option value="class">Classes</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-slate-600 mb-1">
+                    2. Quick Single-Item Picker ({delLoading ? "Loading..." : `${delRecords.length} found`})
+                  </label>
+                  <select
+                    value={delRecordId}
+                    onChange={(e) => setDelRecordId(e.target.value)}
+                    className="w-full rounded-xl border px-3 py-2.5 bg-white"
+                  >
+                    {delRecords.length === 0 ? (
+                      <option value="">-- No records in this category --</option>
+                    ) : (
+                      delRecords.map((rec) => (
+                        <option key={rec.id} value={rec.id}>{rec.label}</option>
+                      ))
+                    )}
+                  </select>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-3 pt-1">
+                <button
+                  type="button"
+                  disabled={!delRecordId || delLoading || bulkDeleting}
+                  onClick={async () => {
+                    const chosen = delRecords.find((r) => String(r.id) === String(delRecordId));
+                    if (!window.confirm(`Permanently delete "${chosen?.label || delRecordId}" from ${delType}?`)) return;
+                    try {
+                      const res = await api.delete(`/api/admin/records/${delType}/${delRecordId}`);
+                      notify(res.data.message);
+                      await Promise.all([loadDeleteRecords(delType), loadAll()]);
+                    } catch (err) {
+                      notify(err.response?.data?.detail || "Could not delete selected record.", "error");
+                    }
+                  }}
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs sm:text-sm font-bold disabled:opacity-50"
                 >
-                  {delRecords.length === 0 ? (
-                    <option value="">-- No records in this category --</option>
+                  <Trash2 className="w-4 h-4" /> Delete Single Item Permanently
+                </button>
+                <button
+                  type="button"
+                  onClick={() => loadDeleteRecords(delType)}
+                  className="px-4 py-2 rounded-xl border text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  Refresh List
+                </button>
+              </div>
+
+              {/* Select All / Multi-Select Checklist Table */}
+              <div className="pt-4 border-t space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <label className="inline-flex items-center gap-2 text-xs font-extrabold text-navy-900 cursor-pointer bg-slate-100 px-3 py-2 rounded-xl border">
+                      <input
+                        type="checkbox"
+                        checked={allDelChecked}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setSelectedDelIds(filteredDelRecords.map((r) => r.id));
+                          } else {
+                            setSelectedDelIds([]);
+                          }
+                        }}
+                      />
+                      Select All ({filteredDelRecords.length})
+                    </label>
+                    <input
+                      value={delSearch}
+                      onChange={(e) => setDelSearch(e.target.value)}
+                      placeholder="Filter items by name, ID, class..."
+                      className="rounded-xl border px-3 py-1.5 text-xs min-w-[220px]"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={selectedDelIds.length === 0 || delLoading || bulkDeleting}
+                      onClick={async () => {
+                        if (
+                          !window.confirm(
+                            `Permanently DELETE ${selectedDelIds.length} selected item(s) from ${delType}?`
+                          )
+                        )
+                          return;
+                        setBulkDeleting(true);
+                        try {
+                          const res = await api.post("/api/admin/records/bulk-delete", {
+                            record_type: delType,
+                            ids: selectedDelIds,
+                            delete_all: false,
+                          });
+                          notify(res.data.message);
+                          setSelectedDelIds([]);
+                          await Promise.all([loadDeleteRecords(delType), loadAll()]);
+                        } catch (err) {
+                          notify(err.response?.data?.detail || "Bulk deletion failed.", "error");
+                        } finally {
+                          setBulkDeleting(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete Selected ({selectedDelIds.length})
+                    </button>
+                    <button
+                      type="button"
+                      disabled={delRecords.length === 0 || delLoading || bulkDeleting}
+                      onClick={async () => {
+                        if (
+                          !window.confirm(
+                            `WARNING: Permanently DELETE ALL ${delRecords.length} record(s) in "${delType}"? This cannot be undone.`
+                          )
+                        )
+                          return;
+                        setBulkDeleting(true);
+                        try {
+                          const res = await api.post("/api/admin/records/bulk-delete", {
+                            record_type: delType,
+                            ids: [],
+                            delete_all: true,
+                          });
+                          notify(res.data.message);
+                          setSelectedDelIds([]);
+                          await Promise.all([loadDeleteRecords(delType), loadAll()]);
+                        } catch (err) {
+                          notify(err.response?.data?.detail || "Delete all failed.", "error");
+                        } finally {
+                          setBulkDeleting(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-red-900 hover:bg-black text-white text-xs font-extrabold disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete ALL ({delRecords.length})
+                    </button>
+                  </div>
+                </div>
+
+                <div className="border rounded-xl overflow-hidden max-h-96 overflow-y-auto divide-y">
+                  {filteredDelRecords.length === 0 ? (
+                    <div className="p-6 text-center text-xs text-slate-400">No matching records found.</div>
                   ) : (
-                    delRecords.map((rec) => (
-                      <option key={rec.id} value={rec.id}>{rec.label}</option>
-                    ))
+                    filteredDelRecords.map((rec) => {
+                      const checked = selectedDelIds.includes(rec.id);
+                      return (
+                        <div
+                          key={rec.id}
+                          className={`px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs ${
+                            checked ? "bg-red-50/70" : "hover:bg-slate-50"
+                          }`}
+                        >
+                          <label className="flex items-center gap-3 flex-1 min-w-0 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) => {
+                                if (e.target.checked) {
+                                  setSelectedDelIds((prev) => (prev.includes(rec.id) ? prev : [...prev, rec.id]));
+                                } else {
+                                  setSelectedDelIds((prev) => prev.filter((x) => x !== rec.id));
+                                }
+                              }}
+                            />
+                            <span className="font-medium text-slate-800 truncate">{rec.label}</span>
+                          </label>
+                          <button
+                            type="button"
+                            disabled={bulkDeleting}
+                            onClick={async () => {
+                              if (!window.confirm(`Permanently delete "${rec.label}"?`)) return;
+                              try {
+                                const res = await api.delete(`/api/admin/records/${delType}/${rec.id}`);
+                                notify(res.data.message);
+                                await Promise.all([loadDeleteRecords(delType), loadAll()]);
+                              } catch (err) {
+                                notify(err.response?.data?.detail || "Delete failed.", "error");
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 font-bold shrink-0"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Delete
+                          </button>
+                        </div>
+                      );
+                    })
                   )}
-                </select>
+                </div>
               </div>
-            </div>
-            <div className="flex flex-wrap gap-3 pt-1">
-              <button
-                type="button"
-                disabled={!delRecordId || delLoading}
-                onClick={async () => {
-                  const chosen = delRecords.find((r) => String(r.id) === String(delRecordId));
-                  if (!window.confirm(`Permanently delete "${chosen?.label || delRecordId}" from ${delType}?`)) return;
-                  try {
-                    const res = await api.delete(`/api/admin/records/${delType}/${delRecordId}`);
-                    notify(res.data.message);
-                    await Promise.all([loadDeleteRecords(delType), loadAll()]);
-                  } catch (err) {
-                    notify(err.response?.data?.detail || "Could not delete selected record.", "error");
-                  }
-                }}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold disabled:opacity-50"
-              >
-                <Trash2 className="w-4 h-4" /> Delete Selected Record Permanently
-              </button>
-              <button
-                type="button"
-                onClick={() => loadDeleteRecords(delType)}
-                className="px-4 py-2.5 rounded-xl border text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
-                Refresh Dropdown List
-              </button>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* SETTINGS & AUDIT LOGS */}
       {tab === "settings" && settings && (

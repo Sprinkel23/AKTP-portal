@@ -624,3 +624,9 @@ class ValuationFrontPageRequest(BaseModel):
     register_boxes: int = Field(10, ge=4, le=16)
     valuator_name: Optional[str] = None
     instructions: Optional[str] = None
+
+
+class BulkRecordDeleteRequest(BaseModel):
+    record_type: str
+    ids: List[int] = []
+    delete_all: bool = False

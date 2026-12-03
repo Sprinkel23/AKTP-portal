@@ -1443,6 +1443,40 @@ def run_verification():
         assert client.delete(f"/api/admin/partners/{prt2_id}?hard_delete=true", headers=auth_header(admin_auth["access_token"])).status_code == 200
         assert client.delete(f"/api/admin/question-papers/{adm_qp_id}", headers=auth_header(admin_auth["access_token"])).status_code == 200
 
+        # 18. Bulk / Select-All & Single-Record Admin Delete across Students & All Data Categories
+        bulk_s1 = client.post(
+            "/api/admin/students",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"student_name": "Bulk Del One", "gender": "Male", "class_id": class10["id"], "section": "A", "parent_name": "Bulk P1", "parent_phone": "+919911001101"},
+        )
+        bulk_s2 = client.post(
+            "/api/admin/students",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"student_name": "Bulk Del Two", "gender": "Female", "class_id": class10["id"], "section": "A", "parent_name": "Bulk P2", "parent_phone": "+919911001102"},
+        )
+        assert bulk_s1.status_code == 200 and bulk_s2.status_code == 200
+        b_ids = [bulk_s1.json()["id"], bulk_s2.json()["id"]]
+        rec_students = client.get("/api/admin/records?record_type=student", headers=auth_header(admin_auth["access_token"])).json()
+        assert all(any(r["id"] == bid for r in rec_students) for bid in b_ids)
+        bulk_del_res = client.post(
+            "/api/admin/records/bulk-delete",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"record_type": "student", "ids": b_ids, "delete_all": False},
+        )
+        assert bulk_del_res.status_code == 200 and bulk_del_res.json()["deleted_count"] == 2, bulk_del_res.text
+        rec_students_after = client.get("/api/admin/records?record_type=student", headers=auth_header(admin_auth["access_token"])).json()
+        assert not any(r["id"] in b_ids for r in rec_students_after)
+
+        chat_ids = [t_msg_id, t_chat_qz.json()["id"], adm_chat_up.json()["id"], adm_chat_qz.json()["id"]]
+        chat_bulk_del = client.post(
+            "/api/admin/records/bulk-delete",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"record_type": "chat", "ids": chat_ids, "delete_all": False},
+        )
+        assert chat_bulk_del.status_code == 200 and chat_bulk_del.json()["deleted_count"] == 4, chat_bulk_del.text
+        for rt in ("partner", "mark", "quiz_attempt"):
+            assert client.get(f"/api/admin/records?record_type={rt}", headers=auth_header(admin_auth["access_token"])).status_code == 200
+
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")
 
 

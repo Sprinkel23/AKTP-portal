@@ -56,6 +56,7 @@ from app.schemas import (
     AdminPartnerDispatchRequest,
     AdminSalaryPayRequest,
     AnnouncementCreate,
+    BulkRecordDeleteRequest,
     ChatMessageCreate,
     ClassCreate,
     ClassSubjectAssign,
@@ -3889,12 +3890,22 @@ def admin_list_records_for_delete(record_type: str = Query(...), db: Session = D
         role = db.query(Role).filter(Role.name == "staff").first()
         rows = db.query(User).filter(User.role_id == (role.id if role else -1)).order_by(User.id.desc()).all()
         return [{"id": r.id, "label": f"{r.username} — {r.full_name} ({r.phone or '-'})"} for r in rows]
+    if rtype == "partner":
+        role = db.query(Role).filter(Role.name == "partner").first()
+        rows = db.query(User).filter(User.role_id == (role.id if role else -1)).order_by(User.id.desc()).all()
+        return [{"id": r.id, "label": f"PRT-{r.id:03d} — {r.full_name} (@{r.username})"} for r in rows]
     if rtype == "examination":
         rows = db.query(Examination).order_by(Examination.id.desc()).all()
         return [{"id": r.id, "label": f"Exam #{r.id} — {r.name} ({r.school_class.name if r.school_class else ''}, {r.start_date})"} for r in rows]
     if rtype == "question_paper":
         rows = db.query(QuestionPaper).order_by(QuestionPaper.id.desc()).all()
         return [{"id": r.id, "label": f"AKQP-{r.id} — {r.title} ({r.subject.name if r.subject else ''})"} for r in rows]
+    if rtype == "mark":
+        rows = db.query(Mark).order_by(Mark.id.desc()).limit(500).all()
+        return [{"id": r.id, "label": f"Mark #{r.id} — {r.student.student_name if r.student else ''} • {r.subject.name if r.subject else ''}: {float(r.marks_obtained):g}/{float(r.max_marks):g}"} for r in rows]
+    if rtype == "quiz_attempt":
+        rows = db.query(StudentTestAttempt).order_by(StudentTestAttempt.id.desc()).limit(500).all()
+        return [{"id": r.id, "label": f"Quiz Attempt #{r.id} — {r.student.student_name if r.student else ''} ({r.question_paper.title if r.question_paper else ''}, {r.status})"} for r in rows]
     if rtype == "certificate":
         rows = db.query(StudentCertificate).order_by(StudentCertificate.id.desc()).all()
         return [{"id": r.id, "label": f"{r.certificate_code} — {r.student_name} ({r.title}, {r.status})"} for r in rows]
@@ -3911,10 +3922,13 @@ def admin_list_records_for_delete(record_type: str = Query(...), db: Session = D
         rows = db.query(TeacherSalaryPayout).order_by(TeacherSalaryPayout.id.desc()).all()
         return [{"id": r.id, "label": f"Salary #{r.id} — {r.teacher.teacher_name if r.teacher else ''} {r.month_label} Rs.{float(r.net_amount):g} ({r.status})"} for r in rows]
     if rtype == "notification":
-        rows = db.query(Notification).order_by(Notification.id.desc()).limit(250).all()
+        rows = db.query(Notification).order_by(Notification.id.desc()).limit(500).all()
         return [{"id": r.id, "label": f"Notif #{r.id} — {r.channel} {r.recipient_phone} ({r.notification_type})"} for r in rows]
+    if rtype == "chat":
+        rows = db.query(PortalChatMessage).order_by(PortalChatMessage.id.desc()).limit(500).all()
+        return [{"id": r.id, "label": f"Chat #{r.id} — {r.sender_name}: {(r.message or '')[:60]}"} for r in rows]
     if rtype == "attendance":
-        rows = db.query(Attendance).order_by(Attendance.id.desc()).limit(250).all()
+        rows = db.query(Attendance).order_by(Attendance.id.desc()).limit(500).all()
         return [{"id": r.id, "label": f"Att #{r.id} — {r.attendance_date} {r.student.student_name if r.student else ''} ({r.status})"} for r in rows]
     if rtype == "teacher_attendance":
         rows = db.query(TeacherAttendance).order_by(TeacherAttendance.id.desc()).all()
@@ -3928,22 +3942,14 @@ def admin_list_records_for_delete(record_type: str = Query(...), db: Session = D
     raise HTTPException(status_code=400, detail=f"Unsupported record_type: {record_type}")
 
 
-@router.delete("/records/{record_type}/{record_id}")
-def admin_delete_record_by_type(
-    record_type: str,
-    record_id: int,
-    request: Request = None,
-    current_user: User = Depends(require_roles(["admin"])),
-    db: Session = Depends(get_db),
-):
-    rtype = record_type.strip().lower()
+def _delete_record_by_type_tx(db: Session, rtype: str, record_id: int) -> str:
     if rtype == "student":
         st = db.query(Student).filter(Student.id == record_id).first()
         if not st:
             raise HTTPException(status_code=404, detail="Student not found.")
         code = hard_delete_student_record(db, st)
-        msg = f"Student {code} permanently deleted."
-    elif rtype == "teacher":
+        return f"Student {code} permanently deleted."
+    if rtype == "teacher":
         t = db.query(Teacher).filter(Teacher.id == record_id).first()
         if not t:
             raise HTTPException(status_code=404, detail="Teacher not found.")
@@ -3953,14 +3959,15 @@ def admin_delete_record_by_type(
         db.query(TeacherAssignment).filter(TeacherAssignment.teacher_id == t.id).delete()
         db.query(TeacherAttendance).filter(TeacherAttendance.teacher_id == t.id).delete()
         db.query(TeacherSalaryPayout).filter(TeacherSalaryPayout.teacher_id == t.id).delete()
+        db.query(PortalChatMessage).filter(PortalChatMessage.teacher_id == t.id).delete()
         u = t.user
         code = t.teacher_code
         db.delete(t)
         if u:
             db.query(AuditLog).filter(AuditLog.user_id == u.id).update({"user_id": None})
             db.delete(u)
-        msg = f"Teacher {code} permanently deleted."
-    elif rtype == "staff":
+        return f"Teacher {code} permanently deleted."
+    if rtype == "staff":
         role = db.query(Role).filter(Role.name == "staff").first()
         u = db.query(User).filter(User.id == record_id, User.role_id == (role.id if role else -1)).first()
         if not u:
@@ -3968,8 +3975,19 @@ def admin_delete_record_by_type(
         uname = u.username
         db.query(AuditLog).filter(AuditLog.user_id == u.id).update({"user_id": None})
         db.delete(u)
-        msg = f"Staff account {uname} permanently deleted."
-    elif rtype == "examination":
+        return f"Staff account {uname} permanently deleted."
+    if rtype == "partner":
+        role = db.query(Role).filter(Role.name == "partner").first()
+        u = db.query(User).filter(User.id == record_id, User.role_id == (role.id if role else -1)).first()
+        if not u:
+            raise HTTPException(status_code=404, detail="Partner college account not found.")
+        db.query(PartnerPaperDispatch).filter(PartnerPaperDispatch.partner_user_id == u.id).delete()
+        db.query(AuditLog).filter(AuditLog.user_id == u.id).update({"user_id": None})
+        db.query(Notification).filter(Notification.recipient_user_id == u.id).update({"recipient_user_id": None})
+        cname = u.full_name
+        db.delete(u)
+        return f"Partner account {cname} permanently deleted."
+    if rtype == "examination":
         ex = db.query(Examination).filter(Examination.id == record_id).first()
         if not ex:
             raise HTTPException(status_code=404, detail="Examination not found.")
@@ -3979,29 +3997,56 @@ def admin_delete_record_by_type(
         db.query(ExaminationSubject).filter(ExaminationSubject.examination_id == ex.id).delete()
         db.query(QuestionPaper).filter(QuestionPaper.examination_id == ex.id).update({"examination_id": None})
         db.delete(ex)
-        msg = f"Examination #{record_id} and its marks permanently deleted."
-    elif rtype == "question_paper":
-        return admin_delete_question_paper(record_id, request=request, current_user=current_user, db=db)
-    elif rtype == "certificate":
+        return f"Examination #{record_id} and its marks permanently deleted."
+    if rtype == "question_paper":
+        qp = db.query(QuestionPaper).filter(QuestionPaper.id == record_id).first()
+        if not qp:
+            raise HTTPException(status_code=404, detail="Question paper not found.")
+        attempt_ids = [r[0] for r in db.query(StudentTestAttempt.id).filter(StudentTestAttempt.question_paper_id == qp.id).all()]
+        if attempt_ids:
+            db.query(StudentAnswer).filter(StudentAnswer.attempt_id.in_(attempt_ids)).delete(synchronize_session=False)
+        db.query(StudentTestAttempt).filter(StudentTestAttempt.question_paper_id == qp.id).delete()
+        q_ids = [r[0] for r in db.query(Question.id).filter(Question.question_paper_id == qp.id).all()]
+        if q_ids:
+            db.query(QuestionOption).filter(QuestionOption.question_id.in_(q_ids)).delete(synchronize_session=False)
+        db.query(Question).filter(Question.question_paper_id == qp.id).delete()
+        db.query(PartnerPaperDispatch).filter(PartnerPaperDispatch.question_paper_id == qp.id).delete()
+        db.query(PortalChatMessage).filter(PortalChatMessage.quiz_paper_id == qp.id).update({"quiz_paper_id": None})
+        db.delete(qp)
+        return f"Question paper AKQP-{record_id} deleted."
+    if rtype == "mark":
+        mk = db.query(Mark).filter(Mark.id == record_id).first()
+        if not mk:
+            raise HTTPException(status_code=404, detail="Mark entry not found.")
+        db.delete(mk)
+        return f"Mark entry #{record_id} deleted."
+    if rtype == "quiz_attempt":
+        at = db.query(StudentTestAttempt).filter(StudentTestAttempt.id == record_id).first()
+        if not at:
+            raise HTTPException(status_code=404, detail="Quiz attempt not found.")
+        db.query(StudentAnswer).filter(StudentAnswer.attempt_id == at.id).delete()
+        db.delete(at)
+        return f"Quiz attempt #{record_id} deleted."
+    if rtype == "certificate":
         cert = db.query(StudentCertificate).filter(StudentCertificate.id == record_id).first()
         if not cert:
             raise HTTPException(status_code=404, detail="Certificate not found.")
         code = cert.certificate_code
         db.delete(cert)
-        msg = f"Certificate {code} permanently deleted."
-    elif rtype == "announcement":
+        return f"Certificate {code} permanently deleted."
+    if rtype == "announcement":
         ann = db.query(Announcement).filter(Announcement.id == record_id).first()
         if not ann:
             raise HTTPException(status_code=404, detail="Circular / Notice not found.")
         db.delete(ann)
-        msg = f"Circular / Notice #{record_id} permanently deleted."
-    elif rtype == "revaluation":
+        return f"Circular / Notice #{record_id} permanently deleted."
+    if rtype == "revaluation":
         rv = db.query(RevaluationRequest).filter(RevaluationRequest.id == record_id).first()
         if not rv:
             raise HTTPException(status_code=404, detail="Revaluation request not found.")
         db.delete(rv)
-        msg = f"Revaluation / Scanned Copy request #{record_id} deleted."
-    elif rtype == "payment":
+        return f"Revaluation / Scanned Copy request #{record_id} deleted."
+    if rtype == "payment":
         pay = db.query(Payment).filter(Payment.id == record_id).first()
         if not pay:
             raise HTTPException(status_code=404, detail="Payment not found.")
@@ -4011,32 +4056,38 @@ def admin_delete_record_by_type(
             fee.pending_amount = max(0.0, float(fee.total_fees) - float(fee.paid_amount))
         db.query(FeeReceipt).filter(FeeReceipt.payment_id == pay.id).delete()
         db.delete(pay)
-        msg = f"Payment #{record_id} deleted and fee balance updated."
-    elif rtype == "salary":
+        return f"Payment #{record_id} deleted and fee balance updated."
+    if rtype == "salary":
         sal = db.query(TeacherSalaryPayout).filter(TeacherSalaryPayout.id == record_id).first()
         if not sal:
             raise HTTPException(status_code=404, detail="Salary payout not found.")
         db.delete(sal)
-        msg = f"Salary payout #{record_id} deleted."
-    elif rtype == "notification":
+        return f"Salary payout #{record_id} deleted."
+    if rtype == "notification":
         n = db.query(Notification).filter(Notification.id == record_id).first()
         if not n:
             raise HTTPException(status_code=404, detail="Notification not found.")
         db.delete(n)
-        msg = f"Notification log #{record_id} deleted."
-    elif rtype == "attendance":
+        return f"Notification log #{record_id} deleted."
+    if rtype == "chat":
+        cm = db.query(PortalChatMessage).filter(PortalChatMessage.id == record_id).first()
+        if not cm:
+            raise HTTPException(status_code=404, detail="Chat message not found.")
+        db.delete(cm)
+        return f"Chat message #{record_id} deleted."
+    if rtype == "attendance":
         a = db.query(Attendance).filter(Attendance.id == record_id).first()
         if not a:
             raise HTTPException(status_code=404, detail="Attendance record not found.")
         db.delete(a)
-        msg = f"Attendance record #{record_id} deleted."
-    elif rtype == "teacher_attendance":
+        return f"Attendance record #{record_id} deleted."
+    if rtype == "teacher_attendance":
         ta = db.query(TeacherAttendance).filter(TeacherAttendance.id == record_id).first()
         if not ta:
             raise HTTPException(status_code=404, detail="Teacher attendance record not found.")
         db.delete(ta)
-        msg = f"Teacher attendance record #{record_id} deleted."
-    elif rtype == "subject":
+        return f"Teacher attendance record #{record_id} deleted."
+    if rtype == "subject":
         sb = db.query(Subject).filter(Subject.id == record_id).first()
         if not sb:
             raise HTTPException(status_code=404, detail="Subject not found.")
@@ -4045,8 +4096,8 @@ def admin_delete_record_by_type(
         db.query(Mark).filter(Mark.subject_id == sb.id).delete()
         db.query(ExaminationSubject).filter(ExaminationSubject.subject_id == sb.id).delete()
         db.delete(sb)
-        msg = f"Subject #{record_id} permanently deleted."
-    elif rtype == "class":
+        return f"Subject #{record_id} permanently deleted."
+    if rtype == "class":
         cls_obj = db.query(SchoolClass).filter(SchoolClass.id == record_id).first()
         if not cls_obj:
             raise HTTPException(status_code=404, detail="Class not found.")
@@ -4055,10 +4106,64 @@ def admin_delete_record_by_type(
         db.query(ClassSubject).filter(ClassSubject.class_id == cls_obj.id).delete()
         db.query(TeacherAssignment).filter(TeacherAssignment.class_id == cls_obj.id).delete()
         db.delete(cls_obj)
-        msg = f"Class #{record_id} permanently deleted."
-    else:
-        raise HTTPException(status_code=400, detail=f"Unsupported record_type: {record_type}")
+        return f"Class #{record_id} permanently deleted."
+    raise HTTPException(status_code=400, detail=f"Unsupported record_type: {rtype}")
 
+
+@router.post("/records/bulk-delete")
+def admin_bulk_delete_records(
+    payload: BulkRecordDeleteRequest,
+    request: Request = None,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    """Delete multiple selected records OR all records in any category (including Students)."""
+    rtype = payload.record_type.strip().lower()
+    if payload.delete_all:
+        target_ids = [item["id"] for item in admin_list_records_for_delete(record_type=rtype, db=db)]
+    else:
+        target_ids = list(dict.fromkeys(int(x) for x in (payload.ids or [])))
+    if not target_ids:
+        raise HTTPException(status_code=400, detail="No records selected to delete.")
+
+    deleted_count = 0
+    errors = []
+    for rid in target_ids:
+        try:
+            _delete_record_by_type_tx(db, rtype, rid)
+            deleted_count += 1
+        except HTTPException as exc:
+            if not payload.delete_all and len(target_ids) == 1:
+                raise exc
+            errors.append(f"#{rid}: {exc.detail}")
+    log_audit(
+        db,
+        current_user.id,
+        "ADMIN_BULK_DELETE_RECORDS",
+        rtype,
+        f"count={deleted_count}",
+        {"delete_all": payload.delete_all, "requested": len(target_ids), "errors": errors[:5]},
+        request,
+    )
+    db.commit()
+    return {
+        "deleted_count": deleted_count,
+        "requested_count": len(target_ids),
+        "errors": errors,
+        "message": f"Deleted {deleted_count} {rtype.replace('_', ' ')} record(s) permanently." + (f" ({len(errors)} skipped)" if errors else ""),
+    }
+
+
+@router.delete("/records/{record_type}/{record_id}")
+def admin_delete_record_by_type(
+    record_type: str,
+    record_id: int,
+    request: Request = None,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    rtype = record_type.strip().lower()
+    msg = _delete_record_by_type_tx(db, rtype, record_id)
     log_audit(db, current_user.id, "ADMIN_DELETE_RECORD", rtype, str(record_id), {"message": msg}, request)
     db.commit()
     return {"message": msg}
