@@ -1,5 +1,38 @@
 import React, { useEffect, useRef, useState } from "react";
 import { CheckCheck, ClipboardList, Copy, Download, ExternalLink, FileText, Paperclip, RefreshCw, Send, X } from "lucide-react";
+import ChatDiagramCard from "./ChatDiagramCard";
+
+function renderInlineFormatted(str) {
+  const parts = String(str || "").split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((p, idx) => {
+    if (p.startsWith("**") && p.endsWith("**") && p.length > 4) {
+      return <strong key={idx} className="font-bold text-[#081B4B]">{p.slice(2, -2)}</strong>;
+    }
+    if (p.startsWith("`") && p.endsWith("`") && p.length > 2) {
+      return <code key={idx} className="px-1 py-0.5 rounded bg-slate-100 text-[#7C1D24] font-mono text-[11px]">{p.slice(1, -1)}</code>;
+    }
+    return <React.Fragment key={idx}>{p}</React.Fragment>;
+  });
+}
+
+function FormattedChatText({ text }) {
+  const lines = String(text || "").split("\n");
+  return (
+    <div className="space-y-1">
+      {lines.map((line, i) => {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={i} className="h-1" />;
+        if (trimmed.startsWith("### ")) {
+          return <div key={i} className="font-extrabold text-[#081B4B] text-xs sm:text-sm pt-0.5">{renderInlineFormatted(trimmed.slice(4))}</div>;
+        }
+        if (trimmed.startsWith("## ")) {
+          return <div key={i} className="font-extrabold text-[#081B4B] text-sm pt-0.5">{renderInlineFormatted(trimmed.slice(3))}</div>;
+        }
+        return <div key={i}>{renderInlineFormatted(line)}</div>;
+      })}
+    </div>
+  );
+}
 
 const WHATSAPP_BG_SVG = `url("data:image/svg+xml,%3Csvg width='60' height='60' viewBox='0 0 60 60' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' fill-rule='evenodd'%3E%3Cg fill='%23c8bfb2' fill-opacity='0.22'%3E%3Cpath d='M36 34v-4h-2v4h-4v2h4v4h2v-4h4v-2h-4zm0-30V0h-2v4h-4v2h4v4h2V6h4V4h-4zM6 34v-4H4v4H0v2h4v4h2v-4h4v-2H6zM6 4V0H4v4H0v2h4v4h2V6h4V4H6z'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E")`;
 
@@ -178,7 +211,9 @@ export default function WhatsAppChatBox({
                     </div>
                   )}
 
-                  {m.text && <div>{m.text}</div>}
+                  {m.diagram && <ChatDiagramCard diagram={m.diagram} />}
+
+                  {m.text && <FormattedChatText text={m.text} />}
 
                   <div className="mt-1 flex items-center justify-end gap-1.5 text-[10px] text-[#667781]">
                     {m.badge && <span className="font-mono text-[9px] text-slate-400">{m.badge}</span>}

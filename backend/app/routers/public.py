@@ -31,6 +31,7 @@ from app.services.helpers import (
     serialize_certificate,
 )
 from app.services.notifications import build_direct_links, send_notification
+from app.services.ai_subject_engine import build_subject_answer, extract_diagram_block, infer_diagram_for_topic
 from app.services.pdf_generator import _doc_signature_hash, generate_fee_receipt_pdf, generate_marks_card_pdf, generate_overall_result_sheet_pdf, generate_salary_slip_pdf, number_to_words, result_division
 
 router = APIRouter(prefix="/api/public", tags=["Public"])
@@ -996,8 +997,10 @@ def ak_ai_assistant(
                 "Capabilities & Rules:\n"
                 "1. If an AK Roll Number (like AK001) appears, display that student's exact verified exam result & marks from the context cleanly (never invent scores).\n"
                 "2. If asked about Teachers, Staff, or Admin details, list the exact live directory details from the context (never expose passwords).\n"
-                "3. If asked ANY syllabus, subject, chapter, formula, science/math/English concept, or study question (from LKG / UKG up to Class 10 CBSE/ICSE/State Board), give a thorough, helpful ChatGPT-style explanation with key syllabus points & study guidance!\n"
-                "4. Answer portal queries (results `/results`, overall marksheet `/overall-marksheet`, quizzes, fees, attendance, timetables, login links `/login/teacher`, `/login/staff`, `/login/student`, `/login/parent`) accurately.\n\n"
+                "3. Act like ChatGPT for ANY academic subject question (LKG/UKG through Class 10: Math, Science, Physics, Chemistry, Biology, English Grammar, History/Civics/Geography, Computer Science): give clear headings, formulas, solved examples, and study steps.\n"
+                "4. DIAGRAM GENERATION: Whenever the user asks for a diagram, flowchart, visual, OR a visual science/math topic helps (photosynthesis, water cycle, cell, electric circuit, atom, reflection, pythagoras, circle, fractions, clock, number_line, or any custom flowchart), append ONE JSON block at the very end:\n"
+                '<diagram>{"kind":"photosynthesis|water_cycle|circuit|pythagoras|circle|atom|cell|reflection|fractions|clock|number_line|flowchart","title":"Short Diagram Title","nodes":[{"step":"Step 1","detail":"Short label"}]}</diagram>\n'
+                "5. Answer portal queries (results `/results`, overall marksheet `/overall-marksheet`, quizzes, fees, attendance, timetables, login links `/login/teacher`, `/login/staff`, `/login/student`, `/login/parent`) accurately.\n\n"
                 "=== LIVE INSTITUTION CONTEXT ===\n"
                 + "\n".join(context_lines)
             )
@@ -1015,7 +1018,7 @@ def ak_ai_assistant(
                 json={
                     "systemInstruction": {"parts": [{"text": sys_prompt}]},
                     "contents": gemini_contents,
-                    "generationConfig": {"temperature": 0.45, "maxOutputTokens": 1100},
+                    "generationConfig": {"temperature": 0.45, "maxOutputTokens": 1200},
                 },
                 timeout=14.0,
             )
@@ -1024,18 +1027,21 @@ def ak_ai_assistant(
                 parts = cands[0].get("content", {}).get("parts", []) if cands else []
                 txt = "".join(p.get("text", "") for p in parts).strip()
                 if txt:
-                    return {"reply": txt, "mode": "GEMINI_CHATGPT_LIVE", "language": target_lang}
+                    clean_txt, parsed_diag = extract_diagram_block(txt)
+                    if not parsed_diag:
+                        parsed_diag = infer_diagram_for_topic(q_text)
+                    return {"reply": clean_txt, "diagram": parsed_diag, "mode": "GEMINI_CHATGPT_LIVE", "language": target_lang}
         except Exception:
             pass
 
-    def _fmt_reply(en_text: str, kn_text: str) -> dict:
+    def _fmt_reply(en_text: str, kn_text: str, diagram: Optional[dict] = None) -> dict:
         if target_lang == "en":
             out = en_text
         elif target_lang == "kn":
             out = kn_text
         else:
             out = f"**English:**\n{en_text}\n\n**ಕನ್ನಡ:**\n{kn_text}"
-        return {"reply": out, "mode": "AKTP_GROUNDED", "language": target_lang}
+        return {"reply": out, "diagram": diagram, "mode": "AKTP_GROUNDED", "language": target_lang}
 
     # Explicit AK Roll Number entered -> immediate live DB scorecard reply
     if roll_code and roll_en:
@@ -1060,6 +1066,13 @@ def ak_ai_assistant(
             f"**ಕಚೇರಿ ಸಿಬ್ಬಂದಿ (`/login/staff`):**\n{s_block}"
         )
         return _fmt_reply(en, kn)
+
+    # Subject & Visual Diagram Knowledge Engine (before generic syllabus overview unless explicitly asking for overall syllabus list)
+    wants_overall_syllabus = any(w in q_lower for w in ["syllabus", "portion", "curriculum", "subjects taught"]) and not infer_diagram_for_topic(q_text)
+    if not wants_overall_syllabus:
+        subj_ans = build_subject_answer(q_text)
+        if subj_ans:
+            return _fmt_reply(subj_ans[0], subj_ans[1], diagram=subj_ans[2])
 
     # Syllabus, Class Topics, Quiz & Academic Study Help
     if any(w in q_lower for w in ["syllabus", "subject", "chapter", "topic", "lkg", "ukg", "nursery", "class ", "1st", "2nd", "10th", "math", "science", "physics", "chemistry", "biology", "english", "social", "kannada", "hindi", "quiz", "portion", "study"]) or any(w in q_text for w in ["ಪಠ್ಯಕ್ರಮ", "ವಿಷಯ", "ಪಾಠ", "ಕ್ವಿಜ್"]):

@@ -1487,6 +1487,15 @@ def run_verification():
         ai_dir = client.post("/api/public/ai-assistant", json={"message": "Show Teacher, Staff and Admin details", "language": "en"})
         assert ai_dir.status_code == 200 and "Akash" in ai_dir.json()["reply"] and "Teacher" in ai_dir.json()["reply"], ai_dir.text
 
+        ai_photo = client.post("/api/public/ai-assistant", json={"message": "Explain Photosynthesis with diagram", "language": "en"})
+        assert ai_photo.status_code == 200 and ai_photo.json().get("diagram", {}).get("kind") == "photosynthesis" and "C6H12O6" in ai_photo.json()["reply"], ai_photo.text
+
+        ai_pyth = client.post("/api/public/ai-assistant", json={"message": "Pythagoras Theorem with right triangle diagram", "language": "en"})
+        assert ai_pyth.status_code == 200 and ai_pyth.json().get("diagram", {}).get("kind") == "pythagoras", ai_pyth.text
+
+        ai_flow = client.post("/api/public/ai-assistant", json={"message": "Draw a flowchart diagram for Digestive System", "language": "en"})
+        assert ai_flow.status_code == 200 and ai_flow.json().get("diagram", {}).get("kind") == "flowchart" and len(ai_flow.json()["diagram"].get("nodes", [])) >= 3, ai_flow.text
+
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")
 
 

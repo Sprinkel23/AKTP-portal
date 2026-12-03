@@ -1,13 +1,14 @@
 import React, { useState } from "react";
 import { Link } from "react-router-dom";
-import { Bot, Send, X, Sparkles } from "lucide-react";
+import { Bot, Send, X } from "lucide-react";
 import api from "../api/client";
+import ChatDiagramCard from "./ChatDiagramCard";
 
 const QUICK_PROMPTS = [
+  "Explain Photosynthesis with diagram",
+  "Pythagoras Theorem & Diagram",
   "Result for AK001",
-  "Class 1-10 & UKG Syllabus",
   "Teacher, Staff & Admin details",
-  "Upcoming exam dates",
 ];
 
 export default function AIChatWidget() {
@@ -32,7 +33,7 @@ export default function AIChatWidget() {
         message: q,
         history: messages.slice(-6).map((m) => ({ role: m.role, text: m.text })),
       });
-      setMessages((prev) => [...prev, { role: "assistant", text: res.data.reply }]);
+      setMessages((prev) => [...prev, { role: "assistant", text: res.data.reply, diagram: res.data.diagram || null }]);
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -86,7 +87,8 @@ export default function AIChatWidget() {
                     : "bg-white border border-slate-200 text-[#111B21] rounded-tl-sm mr-6"
                 }`}
               >
-                {m.text}
+                {m.diagram && <ChatDiagramCard diagram={m.diagram} />}
+                <div>{m.text}</div>
               </div>
             ))}
             {sending && (

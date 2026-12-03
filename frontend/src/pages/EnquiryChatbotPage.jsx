@@ -6,24 +6,28 @@ import WhatsAppChatBox from "../components/WhatsAppChatBox";
 
 const QUICK_ENQUIRIES = [
   {
-    label: "Enter AK Roll No. Result (AK001) | ಫಲಿತಾಂಶ",
-    q: "Show published exam result for roll number AK001",
+    label: "Photosynthesis + Diagram | ದ್ಯುತಿಸಂಶ್ಲೇಷಣೆ",
+    q: "Explain Photosynthesis with labeled diagram and equation.",
   },
   {
-    label: "LKG – Class 10 Syllabus | ಪಠ್ಯಕ್ರಮ",
-    q: "Share complete class-wise syllabus and subjects taught at AK Tuition (LKG, UKG to Class 10).",
+    label: "Pythagoras + Triangle Diagram | ಗಣಿತ ಚಿತ್ರ",
+    q: "Explain Pythagoras Theorem with right triangle diagram and solved example.",
+  },
+  {
+    label: "Enter AK Roll No. Result (AK001) | ಫಲಿತಾಂಶ",
+    q: "Show published exam result for roll number AK001",
   },
   {
     label: "Teacher, Staff & Admin Details | ಶಿಕ್ಷಕರು ಮತ್ತು ಆಡಳಿತ",
     q: "Show all Teacher, Staff, and Admin / Director details and login links.",
   },
   {
-    label: "Live Quizzes & Timetables | ಕ್ವಿಜ್ ಮತ್ತು ವೇಳಾಪಟ್ಟಿ",
-    q: "Show upcoming exam dates and available live practice quizzes.",
+    label: "Water Cycle / Electric Circuit Diagram | ವಿಜ್ಞಾನ ಚಿತ್ರ",
+    q: "Draw and explain Water Cycle with diagram steps.",
   },
   {
-    label: "Fees, Receipts & Admissions | ಶುಲ್ಕ ಮತ್ತು ಪ್ರವೇಶ",
-    q: "How do admissions, fee receipts, and attendance alerts work?",
+    label: "LKG – Class 10 Syllabus | ಪಠ್ಯಕ್ರಮ",
+    q: "Share complete class-wise syllabus and subjects taught at AK Tuition (LKG, UKG to Class 10).",
   },
 ];
 
@@ -55,7 +59,12 @@ export default function EnquiryChatbotPage() {
       });
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", text: res.data.reply, mode: res.data.mode || "AKTP_GROUNDED" },
+        {
+          role: "assistant",
+          text: res.data.reply,
+          diagram: res.data.diagram || null,
+          mode: res.data.mode || "AKTP_GROUNDED",
+        },
       ]);
     } catch {
       setMessages((prev) => [
@@ -139,6 +148,7 @@ export default function EnquiryChatbotPage() {
             isMine: m.role === "user",
             senderName: m.role === "user" ? "You" : "AKTP AI Bot",
             text: m.text,
+            diagram: m.diagram || null,
             badge: m.role === "assistant" && m.mode && m.mode !== "SYSTEM" ? m.mode : null,
             timeLabel: "Now",
             isRead: true,
