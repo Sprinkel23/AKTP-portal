@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   FileEdit,
   FilePlus2,
+  FileText,
   CheckCircle,
   Download,
   Plus,
@@ -241,8 +242,16 @@ export default function TeacherPortal() {
       ]);
       setDash(dRes.data);
       const loadedClasses = clsRes.data.classes || [];
+      const loadedSubjects = clsRes.data.subjects || [];
       setAllClasses(loadedClasses);
-      setAllSubjects(clsRes.data.subjects || []);
+      setAllSubjects(loadedSubjects);
+      if (loadedClasses.length > 0 || loadedSubjects.length > 0) {
+        setQpForm((prev) => ({
+          ...prev,
+          class_id: prev.class_id || (loadedClasses[0] ? String(loadedClasses[0].id) : ""),
+          subject_id: prev.subject_id || (loadedSubjects[0] ? String(loadedSubjects[0].id) : ""),
+        }));
+      }
       setStudents(sRes.data);
       setExams(exRes.data);
       setPapers(qpRes.data);
@@ -405,8 +414,14 @@ export default function TeacherPortal() {
         })),
       }));
       notify(`Generated ${(res.data.questions || []).length} standard questions totaling ${res.data.total_marks} marks (${res.data.mode}). Review and click Save & Publish!`);
+      setQpSaveMsg({
+        type: "success",
+        text: `Generated ${(res.data.questions || []).length} questions (${res.data.total_marks} Marks via ${res.data.mode}). Review below and click Save & Publish!`,
+      });
     } catch (err) {
-      notify(err.response?.data?.detail || "AI generation failed.", "error");
+      const em = err.response?.data?.detail || "AI generation failed.";
+      setQpSaveMsg({ type: "error", text: em });
+      notify(em, "error");
     } finally {
       setAiGenerating(false);
     }

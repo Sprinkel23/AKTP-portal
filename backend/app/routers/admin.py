@@ -4332,3 +4332,180 @@ def admin_download_chat_attachment(
     fname = (row.attachment_name or f"chat_file_{row.id}").replace('"', "")
     disp = "inline" if mime == "application/pdf" or mime.startswith("image/") else "attachment"
     return Response(content=raw, media_type=mime, headers={"Content-Disposition": f'{disp}; filename="{fname}"'})
+
+
+# ---------------- ADMIN-ONLY AI CREDENTIALS LOOKUP & SHARE ----------------
+
+@router.post("/ai-credentials")
+def admin_ai_credentials_lookup(
+    payload: dict,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    """Admin-only AI helper: look up Student, Teacher, Staff, Parent, and Partner College login accounts to share directly with that person."""
+    from urllib.parse import quote
+
+    q_raw = str(payload.get("query") or "").strip()
+    ql = q_raw.lower()
+    want_all = (not ql) or any(w in ql for w in ("all", "every", "list", "show", "credential", "login"))
+    role_filter = None
+    if "student" in ql:
+        role_filter = "student"
+    elif "teacher" in ql or "faculty" in ql:
+        role_filter = "teacher"
+    elif "staff" in ql:
+        role_filter = "staff"
+    elif "partner" in ql or "college" in ql or "tuition" in ql:
+        role_filter = "partner"
+    elif "parent" in ql:
+        role_filter = "parent"
+
+    base_url = "https://aktp-backend-production.up.railway.app"
+    accounts = []
+
+    def _matches(text_blob: str, role_name: str) -> bool:
+        if role_filter and role_filter != role_name:
+            return False
+        if want_all and not any(tok for tok in ql.split() if len(tok) >= 3 and tok not in {"all", "show", "give", "list", "credential", "credentials", "login", "student", "students", "teacher", "teachers", "staff", "partner", "college", "colleges", "details", "portal", "user", "users", "id", "ids", "for"}):
+            return True
+        tokens = [tok for tok in ql.split() if len(tok) >= 2 and tok not in {"all", "show", "give", "list", "credential", "credentials", "login", "student", "students", "teacher", "teachers", "staff", "partner", "college", "colleges", "details", "portal", "user", "users", "id", "ids", "for"}]
+        if not tokens:
+            return True
+        tl = text_blob.lower()
+        return any(tok in tl for tok in tokens)
+
+    # Students
+    for st in db.query(Student).filter(Student.is_active == True).order_by(Student.student_code.asc()).all():
+        u = st.user
+        if not u:
+            continue
+        blob = f"{st.student_code} {st.student_name} {u.username} {st.student_phone or ''} {st.parent_phone or ''} {st.school_class.name if st.school_class else ''}"
+        if _matches(blob, "student"):
+            phone = st.student_phone or st.parent_phone or ""
+            l_url = f"{base_url}/login/student"
+            s_txt = f"AKTP PORTAL (AK Tuition, Tarikere - 577144)\nRole: Student\nName: {st.student_name} ({st.student_code})\nLogin ID: {u.username}\nPortal Link: {l_url}"
+            accounts.append({
+                "user_id": u.id,
+                "role": "student",
+                "code": st.student_code,
+                "name": st.student_name,
+                "subtitle": f"{st.school_class.name if st.school_class else ''} ({st.section})",
+                "username": u.username,
+                "phone": phone,
+                "login_url": l_url,
+                "share_text": s_txt,
+                "whatsapp_url": f"https://wa.me/{''.join(ch for ch in phone if ch.isdigit())[-10:]}?text={quote(s_txt)}" if len(''.join(ch for ch in phone if ch.isdigit())) >= 10 else None,
+            })
+
+    # Teachers
+    for t in db.query(Teacher).filter(Teacher.is_active == True).order_by(Teacher.teacher_code.asc()).all():
+        u = t.user
+        if not u:
+            continue
+        blob = f"{t.teacher_code} {t.teacher_name} {u.username} {t.phone or ''} {t.specialization or ''}"
+        if _matches(blob, "teacher"):
+            phone = t.phone or u.phone or ""
+            l_url = f"{base_url}/login/teacher"
+            s_txt = f"AKTP PORTAL (AK Tuition, Tarikere - 577144)\nRole: Teacher\nName: {t.teacher_name} ({t.teacher_code})\nLogin ID: {u.username}\nMobile OTP Login Supported\nPortal Link: {l_url}"
+            accounts.append({
+                "user_id": u.id,
+                "teacher_id": t.id,
+                "role": "teacher",
+                "code": t.teacher_code,
+                "name": t.teacher_name,
+                "subtitle": t.specialization or "Faculty",
+                "username": u.username,
+                "phone": phone,
+                "login_url": l_url,
+                "share_text": s_txt,
+                "whatsapp_url": f"https://wa.me/{''.join(ch for ch in phone if ch.isdigit())[-10:]}?text={quote(s_txt)}" if len(''.join(ch for ch in phone if ch.isdigit())) >= 10 else None,
+            })
+
+    # Staff & Partner Colleges
+    for role_name, url_path, code_fn in (
+        ("staff", "/login/staff", lambda u: f"STF-{u.id:03d}"),
+        ("partner", "/login/partner", lambda u: f"PRT-{u.id:03d}"),
+    ):
+        r_obj = db.query(Role).filter(Role.name == role_name).first()
+        if not r_obj:
+            continue
+        for u in db.query(User).filter(User.role_id == r_obj.id, User.is_active == True).order_by(User.full_name.asc()).all():
+            code = code_fn(u)
+            blob = f"{code} {u.full_name} {u.username} {u.phone or ''}"
+            if _matches(blob, role_name):
+                phone = u.phone or ""
+                l_url = f"{base_url}{url_path}"
+                s_txt = f"AKTP PORTAL (AK Tuition, Tarikere - 577144)\nRole: {role_name.title()}\nName: {u.full_name} ({code})\nLogin ID: {u.username}\nPortal Link: {l_url}"
+                accounts.append({
+                    "user_id": u.id,
+                    "role": role_name,
+                    "code": code,
+                    "name": u.full_name,
+                    "subtitle": "Partner College / Tuition" if role_name == "partner" else "Authorized Office Staff",
+                    "username": u.username,
+                    "phone": phone,
+                    "login_url": l_url,
+                    "share_text": s_txt,
+                    "whatsapp_url": f"https://wa.me/{''.join(ch for ch in phone if ch.isdigit())[-10:]}?text={quote(s_txt)}" if len(''.join(ch for ch in phone if ch.isdigit())) >= 10 else None,
+                })
+
+    summary = (
+        f"Found {len(accounts)} matching portal account(s) (Admin-Only Confidential Desk). "
+        "Click 'Reset & Issue Fresh Password' on any row to generate a new shareable password, then copy or send directly via WhatsApp / Live Chat."
+        if accounts
+        else f"No matching Student, Teacher, Staff, or Partner account found for '{q_raw}'."
+    )
+    return {"query": q_raw, "summary": summary, "accounts": accounts[:100]}
+
+
+@router.post("/accounts/{user_id}/reset-share-credentials")
+def admin_reset_and_share_credentials(
+    user_id: int,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    """Admin-only: generate a fresh temporary password for any Student, Teacher, Staff, Parent, or Partner user so Admin can share it immediately."""
+    from urllib.parse import quote
+
+    u = db.query(User).filter(User.id == user_id).first()
+    if not u or not u.role:
+        raise HTTPException(status_code=404, detail="User account not found.")
+    rname = u.role.name
+    if rname == "admin":
+        raise HTTPException(status_code=400, detail="Use Settings to change Administrator password.")
+
+    prefix_map = {"student": "AK", "teacher": "TR", "staff": "ST", "partner": "PR", "parent": "PT"}
+    new_pwd = generate_unique_password(prefix_map.get(rname, "AK"))
+    u.password_hash = hash_password(new_pwd)
+    url_map = {
+        "student": "/login/student",
+        "teacher": "/login/teacher",
+        "staff": "/login/staff",
+        "partner": "/login/partner",
+        "parent": "/login/parent",
+    }
+    login_url = f"https://aktp-backend-production.up.railway.app{url_map.get(rname, '/login')}"
+    share_text = (
+        f"AKTP PORTAL LOGIN CREDENTIALS\n"
+        f"Institution: AK TUITION (Tarikere - 577144)\n"
+        f"Portal Role: {rname.upper()}\n"
+        f"Name: {u.full_name}\n"
+        f"Login ID / Username: {u.username}\n"
+        f"New Password: {new_pwd}\n"
+        f"Login URL: {login_url}"
+    )
+    log_audit(db, current_user.id, "ADMIN_RESET_SHARE_CREDENTIALS", "user", str(u.id), {"role": rname, "username": u.username}, request)
+    db.commit()
+    digits = "".join(ch for ch in (u.phone or "") if ch.isdigit())[-10:]
+    return {
+        "user_id": u.id,
+        "role": rname,
+        "name": u.full_name,
+        "username": u.username,
+        "password": new_pwd,
+        "login_url": login_url,
+        "share_text": share_text,
+        "whatsapp_url": f"https://wa.me/{digits}?text={quote(share_text)}" if len(digits) >= 10 else None,
+        "message": f"Fresh credentials generated for {u.full_name} ({u.username})!",
+    }

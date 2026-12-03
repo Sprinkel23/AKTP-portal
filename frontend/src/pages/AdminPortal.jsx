@@ -193,6 +193,10 @@ export default function AdminPortal() {
   const [selectedChatMessages, setSelectedChatMessages] = useState([]);
   const [adminChatDraft, setAdminChatDraft] = useState("");
   const [sendingAdminChat, setSendingAdminChat] = useState(false);
+  const [credQuery, setCredQuery] = useState("");
+  const [credLoading, setCredLoading] = useState(false);
+  const [credResult, setCredResult] = useState(null);
+  const [issuedCredMap, setIssuedCredMap] = useState({});
   const [partnerAccounts, setPartnerAccounts] = useState([]);
   const [partnerForm, setPartnerForm] = useState({ college_name: "", username: "", phone: "", email: "", password: "" });
   const [partnerTargetMap, setPartnerTargetMap] = useState({});
@@ -289,7 +293,7 @@ export default function AdminPortal() {
   }, [tab, delType]);
 
   useEffect(() => {
-    if (tab !== "chat") return undefined;
+    if (tab !== "chats") return undefined;
     const poll = async () => {
       try {
         const r = await api.get("/api/admin/chats");
@@ -3757,9 +3761,164 @@ export default function AdminPortal() {
         </div>
       )}
 
-      {/* ADMIN <-> TEACHER SUPPORT CHAT (WHATSAPP STYLE) */}
+      {/* ADMIN <-> TEACHER SUPPORT CHAT + ADMIN-ONLY AI CREDENTIALS SHARE DESK */}
       {tab === "chats" && (
-        <div className="grid lg:grid-cols-12 gap-4">
+        <div className="space-y-5">
+          {/* Admin-Only AI Credentials Lookup & Direct Person Share Box */}
+          <div className="bg-white rounded-2xl border-2 border-[#081B4B] shadow-sm p-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-extrabold text-[#081B4B] text-sm sm:text-base flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-[#C9A227]" /> Admin-Only Credentials Assistant (Share Student, Teacher, Staff &amp; Partner Logins)
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Private — visible ONLY inside Admin Portal (hidden from public chat). Ask for any person/role below to get Login ID, reset password, and share directly.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                {[
+                  { label: "All Students", q: "all students" },
+                  { label: "All Teachers", q: "all teachers" },
+                  { label: "All Staff", q: "all staff" },
+                  { label: "All Partner Colleges", q: "all partner colleges" },
+                ].map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    onClick={async () => {
+                      setCredQuery(chip.q);
+                      setCredLoading(true);
+                      try {
+                        const r = await api.post("/api/admin/ai-credentials", { query: chip.q });
+                        setCredResult(r.data);
+                      } catch (e) {
+                        notify(e.response?.data?.detail || "Credential lookup failed.", "error");
+                      } finally {
+                        setCredLoading(false);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#081B4B] border border-blue-200"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setCredLoading(true);
+                try {
+                  const r = await api.post("/api/admin/ai-credentials", { query: credQuery });
+                  setCredResult(r.data);
+                } catch (err) {
+                  notify(err.response?.data?.detail || "Credential lookup failed.", "error");
+                } finally {
+                  setCredLoading(false);
+                }
+              }}
+              className="flex flex-wrap gap-2 text-xs"
+            >
+              <input
+                value={credQuery}
+                onChange={(e) => setCredQuery(e.target.value)}
+                placeholder="Ask Admin Bot: e.g. 'all student credentials', 'teacher1', 'AK001', 'Siddaganga college'..."
+                className="flex-1 min-w-[240px] rounded-xl border border-slate-300 px-3.5 py-2 outline-none focus:border-[#081B4B]"
+              />
+              <button
+                type="submit"
+                disabled={credLoading}
+                className="px-4 py-2 rounded-xl bg-[#081B4B] hover:bg-blue-900 text-white font-bold disabled:opacity-60"
+              >
+                {credLoading ? "Searching..." : "Find & Share Credentials"}
+              </button>
+            </form>
+
+            {credResult && (
+              <div className="space-y-2 pt-2 border-t">
+                <div className="text-xs font-semibold text-emerald-800">{credResult.summary}</div>
+                <div className="max-h-72 overflow-y-auto divide-y border rounded-xl">
+                  {(credResult.accounts || []).map((acc) => {
+                    const issued = issuedCredMap[acc.user_id];
+                    const activeShareText = issued ? issued.share_text : acc.share_text;
+                    const activeWaUrl = issued ? issued.whatsapp_url : acc.whatsapp_url;
+                    return (
+                      <div key={acc.user_id} className="p-3 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="space-y-0.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 rounded bg-[#081B4B] text-white text-[10px] font-bold uppercase">
+                              {acc.role}
+                            </span>
+                            <span className="font-bold text-[#081B4B]">{acc.name}</span>
+                            <span className="font-mono text-slate-600">({acc.code})</span>
+                          </div>
+                          <div className="text-slate-700">
+                            Login ID: <strong className="font-mono text-indigo-800">{acc.username}</strong>
+                            {acc.phone && <span> • Ph: {acc.phone}</span>}
+                            {issued && (
+                              <span className="ml-2 px-2 py-0.5 rounded bg-emerald-100 text-emerald-900 font-mono font-bold">
+                                Password: {issued.password}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">{acc.login_url}</div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await api.post(`/api/admin/accounts/${acc.user_id}/reset-share-credentials`);
+                                setIssuedCredMap((prev) => ({ ...prev, [acc.user_id]: res.data }));
+                                notify(res.data.message);
+                              } catch (err) {
+                                notify(err.response?.data?.detail || "Could not generate fresh password.", "error");
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                          >
+                            Reset &amp; Issue Password
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(activeShareText);
+                              notify(`Copied ${acc.name} login details!`);
+                            }}
+                            className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 text-[#081B4B] font-bold"
+                          >
+                            Copy Info
+                          </button>
+                          {selectedChatTeacher && (
+                            <button
+                              type="button"
+                              onClick={() => sendAdminChatReply(activeShareText)}
+                              className="px-2.5 py-1.5 rounded-lg bg-[#075E54] hover:bg-[#064e46] text-white font-bold"
+                            >
+                              Send to Live Chat
+                            </button>
+                          )}
+                          {activeWaUrl && (
+                            <a
+                              href={activeWaUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                            >
+                              WhatsApp
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="grid lg:grid-cols-12 gap-4">
           <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col max-h-[580px]">
             <div className="bg-[#075E54] text-white px-4 py-3 flex items-center justify-between">
               <div className="font-bold text-sm">Faculty Query Threads</div>
@@ -3869,6 +4028,7 @@ export default function AdminPortal() {
                 Select a teacher from the left panel to view queries &amp; reply.
               </div>
             )}
+          </div>
           </div>
         </div>
       )}

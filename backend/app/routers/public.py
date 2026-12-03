@@ -882,20 +882,17 @@ def _build_directory_and_syllabus_context(db: Session, settings) -> dict:
     for t in teachers:
         spec = t.specialization or "General Academic Faculty"
         qual = f", {t.qualification}" if t.qualification else ""
-        ph = f" • Ph: {t.phone}" if t.phone else ""
-        em = f" • Email: {t.email}" if t.email else ""
         assigns = [f"{a.school_class.name if a.school_class else ''} ({a.subject.name if a.subject else ''})" for a in (t.assignments or [])]
         assign_str = f" | Teaches: {', '.join(assigns)}" if assigns else ""
-        teacher_lines.append(f"- **{t.teacher_name}** (`{t.teacher_code}`) — {spec}{qual}{ph}{em}{assign_str}")
+        teacher_lines.append(f"- **{t.teacher_name}** — {spec}{qual}{assign_str}")
 
     staff_lines = [
-        f"- **{u.full_name}** (`@{u.username}`) — Office & Exam Desk Staff" + (f" • Ph: {u.phone}" if u.phone else "")
+        f"- **{u.full_name}** — Authorized Exam & Fee Office Desk (`/login/staff`)"
         for u in staff_users
     ]
     admin_lines = [
-        f"- **{u.full_name}** (`@{u.username}`) — {settings.director_designation} • Ph: {u.phone or settings.phone} • Email: {u.email or settings.email}"
-        for u in admin_users
-    ] or [f"- **{settings.director_name}** — {settings.director_designation} • Ph: {settings.phone} • Email: {settings.email}"]
+        f"- **{settings.director_name}** — {settings.director_designation} • Office Ph: {settings.phone} • Email: {settings.email}"
+    ]
 
     class_names = ", ".join(f"{c.name} ({c.section})" for c in classes)
     subj_names = ", ".join(f"{s.name} ({s.code})" for s in subjects)
@@ -1042,6 +1039,30 @@ def ak_ai_assistant(
         else:
             out = f"**English:**\n{en_text}\n\n**ಕನ್ನಡ:**\n{kn_text}"
         return {"reply": out, "diagram": diagram, "mode": "AKTP_GROUNDED", "language": target_lang}
+
+    # Block private login credential leaks in public/non-admin AI chat
+    is_admin_caller = bool(current_user and current_user.role and current_user.role.name == "admin")
+    cred_keywords = ("credential", "password", "passcode", "username", "login id", "user id", "pin ", "download pin", "secret")
+    if not is_admin_caller and (
+        any(k in q_lower for k in cred_keywords)
+        or (any(k in q_lower for k in ("all student", "all teacher", "all staff", "all partner", "all college")) and any(k in q_lower for k in ("login", "id", "account", "detail")))
+    ):
+        en_sec = (
+            "### Protected Portal Credentials (Admin Access Only)\n"
+            "Student, Teacher, Staff, and Partner College **Login IDs, Passwords & PINs** are strictly confidential and never shown on public AI chat.\n\n"
+            "- **Admin Lookup & Sharing:** Log in to **Admin Portal (`/login/admin`) → Live Chat & Credentials Desk** to search/view accounts, generate reset passwords, and share directly with that person.\n"
+            "- **Official Portal Login Pages:**\n"
+            "  - Student: `https://aktp-backend-production.up.railway.app/login/student`\n"
+            "  - Teacher: `https://aktp-backend-production.up.railway.app/login/teacher`\n"
+            "  - Staff: `https://aktp-backend-production.up.railway.app/login/staff`\n"
+            "  - Partner College: `https://aktp-backend-production.up.railway.app/login/partner`"
+        )
+        kn_sec = (
+            "### ಗೌಪ್ಯ ಲಾಗಿನ್ ವಿವರಗಳು (ಆಡಳಿತಕ್ಕೆ ಮಾತ್ರ)\n"
+            "ವಿದ್ಯಾರ್ಥಿ, ಶಿಕ್ಷಕ, ಸಿಬ್ಬಂದಿ ಮತ್ತು ಪಾಲುದಾರ ಕಾಲೇಜುಗಳ ಲಾಗಿನ್ ಐಡಿ ಮತ್ತು ಪಾಸ್‌ವರ್ಡ್‌ಗಳನ್ನು ಸಾರ್ವಜನಿಕ ಚಾಟ್‌ನಲ್ಲಿ ತೋರಿಸಲಾಗುವುದಿಲ್ಲ. "
+            "ಅಧಿಕೃತ ವಿವರಗಳಿಗಾಗಿ **Admin Portal (`/login/admin`)** ಬಳಸಿ."
+        )
+        return _fmt_reply(en_sec, kn_sec)
 
     # Explicit AK Roll Number entered -> immediate live DB scorecard reply
     if roll_code and roll_en:

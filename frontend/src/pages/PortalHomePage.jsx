@@ -181,7 +181,7 @@ export default function PortalHomePage() {
                 AK TUITION — AKTP PORTAL
               </h1>
               <p className="text-[11px] sm:text-xs tracking-wider uppercase text-slate-600 font-semibold">
-                Learn • Practise • Achieve | Student, Parent, Teacher &amp; Admin System
+                Learn • Practise • Achieve | Tarikere - 577144 • Academic &amp; Examination Portal
               </p>
             </div>
           </div>
