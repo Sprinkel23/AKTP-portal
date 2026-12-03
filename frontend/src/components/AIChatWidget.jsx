@@ -4,10 +4,10 @@ import { Bot, Send, X, Sparkles } from "lucide-react";
 import api from "../api/client";
 
 const QUICK_PROMPTS = [
-  "How to check result with USN & Captcha?",
-  "Show my attendance & marks",
+  "Result for AK001",
+  "Class 1-10 & UKG Syllabus",
+  "Teacher, Staff & Admin details",
   "Upcoming exam dates",
-  "Contact Director G. Akash",
 ];
 
 export default function AIChatWidget() {
@@ -17,7 +17,7 @@ export default function AIChatWidget() {
   const [messages, setMessages] = useState([
     {
       role: "assistant",
-      text: "Hello! I am AKTP AI Assistant. Ask me about exam results (/results), Statement of Marks cards, attendance, timetables, or study help.",
+      text: "Hello! I am AKTP AI Help Bot. Ask any syllabus/study question, enter an AK Roll Number (e.g. AK001) to view results, or ask for Teacher, Staff & Admin details.",
     },
   ]);
 
@@ -28,7 +28,10 @@ export default function AIChatWidget() {
     setMessages((prev) => [...prev, { role: "user", text: q }]);
     setSending(true);
     try {
-      const res = await api.post("/api/public/ai-assistant", { message: q });
+      const res = await api.post("/api/public/ai-assistant", {
+        message: q,
+        history: messages.slice(-6).map((m) => ({ role: m.role, text: m.text })),
+      });
       setMessages((prev) => [...prev, { role: "assistant", text: res.data.reply }]);
     } catch {
       setMessages((prev) => [
@@ -116,7 +119,7 @@ export default function AIChatWidget() {
             <input
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask about results, attendance, exams..."
+              placeholder="Ask syllabus, AK001 result, or teacher/staff info..."
               className="flex-1 rounded-full bg-white border border-slate-200 px-3.5 py-2 text-xs outline-none focus:border-[#00A884]"
             />
             <button

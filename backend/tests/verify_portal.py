@@ -1477,6 +1477,16 @@ def run_verification():
         for rt in ("partner", "mark", "quiz_attempt"):
             assert client.get(f"/api/admin/records?record_type={rt}", headers=auth_header(admin_auth["access_token"])).status_code == 200
 
+        # 19. ChatGPT-Style AI Help Bot: AK Roll No. Result Lookup + Syllabus + Teacher/Staff/Admin Directory
+        ai_roll = client.post("/api/public/ai-assistant", json={"message": "Show result for AK001", "language": "en"})
+        assert ai_roll.status_code == 200 and "AK001" in ai_roll.json()["reply"] and "Aarav" in ai_roll.json()["reply"] and "185" in ai_roll.json()["reply"], ai_roll.text
+
+        ai_syl = client.post("/api/public/ai-assistant", json={"message": "Share syllabus for UKG and Class 10 Mathematics", "language": "en"})
+        assert ai_syl.status_code == 200 and "Syllabus" in ai_syl.json()["reply"] and "UKG" in ai_syl.json()["reply"], ai_syl.text
+
+        ai_dir = client.post("/api/public/ai-assistant", json={"message": "Show Teacher, Staff and Admin details", "language": "en"})
+        assert ai_dir.status_code == 200 and "Akash" in ai_dir.json()["reply"] and "Teacher" in ai_dir.json()["reply"], ai_dir.text
+
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")
 
 

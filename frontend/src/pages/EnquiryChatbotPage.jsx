@@ -6,24 +6,24 @@ import WhatsAppChatBox from "../components/WhatsAppChatBox";
 
 const QUICK_ENQUIRIES = [
   {
-    label: "Check Exam Results | ಪರೀಕ್ಷಾ ಫಲಿತಾಂಶ",
-    q: "How can I check and download AK Tuition exam results?",
+    label: "Enter AK Roll No. Result (AK001) | ಫಲಿತಾಂಶ",
+    q: "Show published exam result for roll number AK001",
   },
   {
-    label: "Fee Receipts & SMS | ಶುಲ್ಕ ರಸೀದಿ ಮತ್ತು ಸಂದೇಶ",
-    q: "How do student fee receipts and WhatsApp/SMS notifications work?",
+    label: "LKG – Class 10 Syllabus | ಪಠ್ಯಕ್ರಮ",
+    q: "Share complete class-wise syllabus and subjects taught at AK Tuition (LKG, UKG to Class 10).",
   },
   {
-    label: "Student Sign Up & Login | ವಿದ್ಯಾರ್ಥಿ ನೋಂದಣಿ ಮತ್ತು ಲಾಗಿನ್",
-    q: "How to sign up as a new student or login to Student/Parent/Staff portals?",
+    label: "Teacher, Staff & Admin Details | ಶಿಕ್ಷಕರು ಮತ್ತು ಆಡಳಿತ",
+    q: "Show all Teacher, Staff, and Admin / Director details and login links.",
   },
   {
-    label: "Attendance & Absent Alerts | ಹಾಜರಾತಿ ಮತ್ತು ಗೈರು ಮಾಹಿತಿ",
-    q: "How does attendance tracking and parent absent alert work?",
+    label: "Live Quizzes & Timetables | ಕ್ವಿಜ್ ಮತ್ತು ವೇಳಾಪಟ್ಟಿ",
+    q: "Show upcoming exam dates and available live practice quizzes.",
   },
   {
-    label: "Contact Director G. Akash | ನಿರ್ದೇಶಕರ ಸಂಪರ್ಕ",
-    q: "What are the tuition contact details, classes taught, and Director info?",
+    label: "Fees, Receipts & Admissions | ಶುಲ್ಕ ಮತ್ತು ಪ್ರವೇಶ",
+    q: "How do admissions, fee receipts, and attendance alerts work?",
   },
 ];
 
@@ -36,8 +36,8 @@ export default function EnquiryChatbotPage() {
       role: "assistant",
       mode: "SYSTEM",
       text:
-        "**English:**\nWelcome to the **AK Tuition Bilingual AI Enquiry Portal**! Ask any question about results (`/results`), student admissions (Classes 1–10), fee receipts, attendance, timetables, or Staff/Teacher portals.\n\n" +
-        "**ಕನ್ನಡ:**\n**AK Tuition ದ್ವಿಭಾಷಾ AI ವಿಚಾರಣಾ ಪೋರ್ಟಲ್‌ಗೆ** ಸ್ವಾಗತ! ಪರೀಕ್ಷಾ ಫಲಿತಾಂಶ (`/results`), ಪ್ರವೇಶ, ಶುಲ್ಕ ರಸೀದಿ, ಹಾಜರಾತಿ ಅಥವಾ ಪೋರ್ಟಲ್ ಬಳಕೆಯ ಕುರಿತು ಕನ್ನಡ ಅಥವಾ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ಕೇಳಿ.",
+        "**English:**\nWelcome to the **AKTP ChatGPT-Style AI Help Bot**! Ask any academic or syllabus question (LKG/UKG to Class 10), type an **AK Roll Number** (like `AK001`) to get instant results, or ask for **Teacher, Staff & Admin details**.\n\n" +
+        "**ಕನ್ನಡ:**\n**AK Tuition AI ಸಹಾಯಕ ಬೋಟ್‌ಗೆ** ಸ್ವಾಗತ! ಪಠ್ಯಕ್ರಮ (Syllabus), ಯಾವುದೇ ವಿಷಯದ ಪ್ರಶ್ನೆಗಳು, ನಿಮ್ಮ **AK ರೋಲ್ ಸಂಖ್ಯೆ** (ಉದಾ: `AK001`) ಫಲಿತಾಂಶ ಅಥವಾ **ಶಿಕ್ಷಕರು, ಸಿಬ್ಬಂದಿ ಮತ್ತು ಆಡಳಿತ** ವಿವರಗಳನ್ನು ಇಲ್ಲಿ ಕೇಳಿ.",
     },
   ]);
 
@@ -131,13 +131,13 @@ export default function EnquiryChatbotPage() {
 
         {/* WhatsApp-Style Chat Container */}
         <WhatsAppChatBox
-          title="AK TUITION Official AI Assistant"
-          subtitle="Admissions, Results, Fees & Classes (English / ಕನ್ನಡ)"
+          title="AK TUITION Official AI Help Bot"
+          subtitle="ChatGPT-Style Academic, Roll No. Results & Directory (EN / ಕನ್ನಡ)"
           avatarText="AK"
           messages={messages.map((m, idx) => ({
             id: idx,
             isMine: m.role === "user",
-            senderName: m.role === "user" ? "You" : "AK Tuition AI",
+            senderName: m.role === "user" ? "You" : "AKTP AI Bot",
             text: m.text,
             badge: m.role === "assistant" && m.mode && m.mode !== "SYSTEM" ? m.mode : null,
             timeLabel: "Now",
@@ -148,7 +148,7 @@ export default function EnquiryChatbotPage() {
           onSend={(txt) => ask(txt)}
           sending={sending}
           quickPrompts={QUICK_ENQUIRIES.map((item) => ({ label: item.label, text: item.q }))}
-          placeholder="Ask in English or ಕನ್ನಡ (e.g., ಫಲಿತಾಂಶ ಹೇಗೆ ನೋಡುವುದು? / How to pay fees?)..."
+          placeholder="Ask anything (e.g. 'AK001' for result, 'Class 10 syllabus', 'Teacher & Staff details')..."
           heightClass="min-h-[500px] h-[540px]"
         />
       </main>

@@ -1,4 +1,5 @@
 import hashlib
+import re
 import secrets
 from datetime import date, datetime, timedelta
 from typing import Optional
@@ -9,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import GEMINI_API_KEY
 from app.database import get_db
-from app.models import Announcement, Attendance, Examination, Fee, Mark, OtpCode, Parent, Payment, QuestionPaper, ResultApproval, SchoolClass, Student, StudentCertificate, Subject, Teacher, TeacherSalaryPayout, User
+from app.models import Announcement, Attendance, Examination, Fee, Mark, OtpCode, Parent, Payment, QuestionPaper, ResultApproval, Role, SchoolClass, Student, StudentCertificate, Subject, Teacher, TeacherAssignment, TeacherSalaryPayout, User
 from app.schemas import (
     AiAssistantRequest,
     ContactInquiryRequest,
@@ -773,6 +774,142 @@ def verify_question_paper_qr(
     }
 
 
+def _extract_roll_code(text: str, history: Optional[list[dict]] = None) -> Optional[str]:
+    m = re.search(r"\b(AK\d{2,}[A-Za-z]?)\b", text or "", flags=re.I)
+    if m:
+        return m.group(1).upper()
+    if history:
+        for item in reversed(history[-4:]):
+            hm = re.search(r"\b(AK\d{2,}[A-Za-z]?)\b", str(item.get("text") or ""), flags=re.I)
+            if hm:
+                return hm.group(1).upper()
+    return None
+
+
+def _lookup_roll_result_text(db: Session, roll_code: str, settings) -> tuple[str, str, str]:
+    """Return (context_block, en_reply, kn_reply) for an entered AK Roll Number."""
+    st = _find_student_by_register_no(db, roll_code)
+    if not st:
+        en = (
+            f"No active student record matched Roll Number **`{roll_code}`**.\n"
+            "Check your AK ID (e.g., `AK001` or `AK001A`) and try again, or open **/results**."
+        )
+        kn = (
+            f"ನೀವು ನಮೂದಿಸಿದ ರೋಲ್ ಸಂಖ್ಯೆ **`{roll_code}`** ಗೆ ಯಾವುದೇ ಸಕ್ರಿಯ ವಿದ್ಯಾರ್ಥಿ ದಾಖಲೆ ಕಂಡುಬಂದಿಲ್ಲ.\n"
+            "ದಯವಿಟ್ಟು ಸರಿಯಾದ AK ಸಂಖ್ಯೆಯನ್ನು (ಉದಾ: `AK001`) ಪರಿಶೀಲಿಸಿ ಅಥವಾ **/results** ಪುಟವನ್ನು ನೋಡಿ."
+        )
+        return f"Roll lookup for {roll_code}: Not found.", en, kn
+
+    cls_lbl = f"{st.school_class.name} ({st.section})" if st.school_class else st.section or "-"
+    pub_marks = (
+        db.query(Mark)
+        .filter(Mark.student_id == st.id, Mark.status == "PUBLISHED")
+        .order_by(Mark.examination_id.desc(), Mark.id.asc())
+        .all()
+    )
+    if not pub_marks:
+        en = (
+            f"**Student Found:** {st.student_name} (`{st.student_code}`) — **{cls_lbl}**\n"
+            "No published examination marks are available yet for this roll number. Please check after Admin result declaration on **/results**."
+        )
+        kn = (
+            f"**ವಿದ್ಯಾರ್ಥಿ ವಿವರ:** {st.student_name} (`{st.student_code}`) — **{cls_lbl}**\n"
+            "ಈ ರೋಲ್ ಸಂಖ್ಯೆಗೆ ಪ್ರಸ್ತುತ ಯಾವುದೇ ಪ್ರಕಟಿತ ಪರೀಕ್ಷಾ ಫಲಿತಾಂಶ ಲಭ್ಯವಿಲ್ಲ. ಆಡಳಿತ ಪ್ರಕಟಣೆಯ ನಂತರ **/results** ನಲ್ಲಿ ಪರಿಶೀಲಿಸಿ."
+        )
+        return f"Student {st.student_name} ({st.student_code}, {cls_lbl}): 0 published marks.", en, kn
+
+    by_exam: dict[int, list[Mark]] = {}
+    for mk in pub_marks:
+        by_exam.setdefault(mk.examination_id, []).append(mk)
+
+    latest_ex_id = next(iter(by_exam))
+    ex = db.query(Examination).filter(Examination.id == latest_ex_id).first()
+    ex_marks = by_exam[latest_ex_id]
+    tot_obt = sum(float(m.marks_obtained) for m in ex_marks)
+    tot_max = sum(float(m.max_marks) for m in ex_marks)
+    pct = round((tot_obt / tot_max) * 100, 2) if tot_max else 0.0
+    grade, remark = compute_grade(pct, settings.grading_rules)
+    any_fail = any(float(m.marks_obtained) < round(float(m.max_marks) * 0.35) for m in ex_marks)
+    status_str = result_division(pct, any_fail)
+    rank, class_tot = compute_class_rank(db, latest_ex_id, st.class_id, st.id)
+
+    subj_lines_en = "\n".join(
+        f"  - **{m.subject.name if m.subject else 'Subject'}**: `{float(m.marks_obtained):g}/{float(m.max_marks):g}` (Grade: `{m.grade}`)"
+        for m in ex_marks
+    )
+    ex_title = ex.name if ex else f"Exam #{latest_ex_id}"
+    rank_line = f"Rank #{rank} of {class_tot}" if rank else "Ranked"
+    en = (
+        f"### Result Card — {st.student_name} (`{st.student_code}`)\n"
+        f"**Class:** {cls_lbl} • **Exam:** {ex_title}\n"
+        f"{subj_lines_en}\n"
+        f"**Total:** `{tot_obt:g} / {tot_max:g}` (**{pct}%**) • **Grade:** `{grade}` • **Result:** **{status_str}** ({rank_line})\n"
+        f"Download official signed PDF Marks Card on **/results** using Roll No. `{st.student_code}`."
+    )
+    kn = (
+        f"### ಪರೀಕ್ಷಾ ಫಲಿತಾಂಶ — {st.student_name} (`{st.student_code}`)\n"
+        f"**ತರಗತಿ:** {cls_lbl} • **ಪರೀಕ್ಷೆ:** {ex_title}\n"
+        f"{subj_lines_en}\n"
+        f"**ಒಟ್ಟು ಅಂಕಗಳು:** `{tot_obt:g} / {tot_max:g}` (**{pct}%**) • **ಶ್ರೇಣಿ:** `{grade}` • **ಸ್ಥಿತಿ:** **{status_str}**\n"
+        f"ಅಧಿಕೃತ ಡಿಜಿಟಲ್ ಸಹಿ PDF ಅಂಕಪಟ್ಟಿಯನ್ನು **/results** ನಲ್ಲಿ ರೋಲ್ ಸಂಖ್ಯೆ `{st.student_code}` ಮೂಲಕ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ."
+    )
+    ctx = (
+        f"Roll Result Lookup [{st.student_code} - {st.student_name}, {cls_lbl}, Exam {ex_title}]: "
+        f"Total {tot_obt:g}/{tot_max:g} ({pct}%), Grade {grade}, Status {status_str}, {rank_line}. "
+        "Subjects: " + "; ".join(f"{m.subject.name if m.subject else 'Subject'} {float(m.marks_obtained):g}/{float(m.max_marks):g}" for m in ex_marks)
+    )
+    return ctx, en, kn
+
+
+def _build_directory_and_syllabus_context(db: Session, settings) -> dict:
+    classes = db.query(SchoolClass).filter(SchoolClass.is_active == True).order_by(SchoolClass.grade_level.asc()).all()
+    subjects = db.query(Subject).filter(Subject.is_active == True).order_by(Subject.name.asc()).all()
+    teachers = db.query(Teacher).filter(Teacher.is_active == True).order_by(Teacher.teacher_name.asc()).all()
+    staff_role = db.query(Role).filter(Role.name == "staff").first()
+    staff_users = db.query(User).filter(User.role_id == staff_role.id, User.is_active == True).order_by(User.full_name.asc()).all() if staff_role else []
+    admin_role = db.query(Role).filter(Role.name == "admin").first()
+    admin_users = db.query(User).filter(User.role_id == admin_role.id, User.is_active == True).all() if admin_role else []
+    quizzes = (
+        db.query(QuestionPaper)
+        .filter(QuestionPaper.is_online_test == True, QuestionPaper.quiz_link_enabled == True, QuestionPaper.share_code.isnot(None))
+        .order_by(QuestionPaper.created_at.desc())
+        .limit(8)
+        .all()
+    )
+
+    teacher_lines = []
+    for t in teachers:
+        spec = t.specialization or "General Academic Faculty"
+        qual = f", {t.qualification}" if t.qualification else ""
+        ph = f" • Ph: {t.phone}" if t.phone else ""
+        em = f" • Email: {t.email}" if t.email else ""
+        assigns = [f"{a.school_class.name if a.school_class else ''} ({a.subject.name if a.subject else ''})" for a in (t.assignments or [])]
+        assign_str = f" | Teaches: {', '.join(assigns)}" if assigns else ""
+        teacher_lines.append(f"- **{t.teacher_name}** (`{t.teacher_code}`) — {spec}{qual}{ph}{em}{assign_str}")
+
+    staff_lines = [
+        f"- **{u.full_name}** (`@{u.username}`) — Office & Exam Desk Staff" + (f" • Ph: {u.phone}" if u.phone else "")
+        for u in staff_users
+    ]
+    admin_lines = [
+        f"- **{u.full_name}** (`@{u.username}`) — {settings.director_designation} • Ph: {u.phone or settings.phone} • Email: {u.email or settings.email}"
+        for u in admin_users
+    ] or [f"- **{settings.director_name}** — {settings.director_designation} • Ph: {settings.phone} • Email: {settings.email}"]
+
+    class_names = ", ".join(f"{c.name} ({c.section})" for c in classes)
+    subj_names = ", ".join(f"{s.name} ({s.code})" for s in subjects)
+    quiz_lines = [f"- **{q.title}** (`{q.share_code}`, {float(q.total_marks):g}M) -> `/quiz/{q.share_code}`" for q in quizzes]
+
+    return {
+        "teacher_lines": teacher_lines,
+        "staff_lines": staff_lines,
+        "admin_lines": admin_lines,
+        "class_names": class_names,
+        "subj_names": subj_names,
+        "quiz_lines": quiz_lines,
+    }
+
+
 @router.post("/ai-assistant")
 def ak_ai_assistant(
     payload: AiAssistantRequest,
@@ -794,10 +931,23 @@ def ak_ai_assistant(
     else:
         target_lang = req_lang if req_lang in {"en", "kn", "both"} else "both"
 
+    directory = _build_directory_and_syllabus_context(db, settings)
+    roll_code = _extract_roll_code(q_text, payload.history)
+    roll_ctx, roll_en, roll_kn = _lookup_roll_result_text(db, roll_code, settings) if roll_code else ("", "", "")
+
     context_lines = [
-        f"Institution: {settings.tuition_name} ({settings.tagline}), Director: {settings.director_name}, Phone: {settings.phone}, Email: {settings.email}, Academic Year: {settings.academic_year_label}.",
-        "Portal Modules: Public Results (`/results` using AK Reg No e.g. AK001A + Captcha OR Registered Mobile OTP), Student Portal (`/student`), Parent Portal (`/parent` via phone), Teacher Portal (`/teacher`), Staff Portal (`/staff` for marks entry, result sheet preparation, fee receipt entry/SMS, confidential QP downloads), Admin Portal (`/admin`), Verification (`/verify`), Bilingual Enquiry (`/enquiry`).",
+        f"Institution: {settings.tuition_name} ({settings.tagline}), Director/Admin: {settings.director_name} ({settings.director_designation}), Phone: {settings.phone}, Email: {settings.email}, Address: {settings.address}, Academic Year: {settings.academic_year_label}.",
+        f"Active Classes Taught: {directory['class_names'] or 'LKG, UKG, Class 1 to Class 10'}.",
+        f"Active Subjects: {directory['subj_names'] or 'Mathematics, Science, English, Kannada, Social Studies'}.",
+        "Portal Modules & Links: Public Results (`/results`), Overall Banner Marksheet (`/overall-marksheet`), Student Portal (`/login/student`), Parent Portal (`/login/parent`), Teacher Portal (`/login/teacher`), Staff Portal (`/login/staff`), Partner College (`/login/partner`), Admin Portal (`/login/admin`), Verification (`/verify`), AI Enquiry (`/enquiry`).",
+        "Teachers Directory:\n" + ("\n".join(directory["teacher_lines"]) if directory["teacher_lines"] else "- Faculty registered on Teacher Portal"),
+        "Staff Directory:\n" + ("\n".join(directory["staff_lines"]) if directory["staff_lines"] else "- Exam & Fee Desk Staff (`/login/staff`)"),
+        "Admin Directory:\n" + "\n".join(directory["admin_lines"]),
+        "Enabled Live Practice Quizzes:\n" + ("\n".join(directory["quiz_lines"]) if directory["quiz_lines"] else "- Interactive quizzes available via `/quiz/AKQZ-...`"),
     ]
+    if roll_ctx:
+        context_lines.append(roll_ctx)
+
     user_summary = ""
     if current_user and current_user.role:
         role = current_user.role.name
@@ -833,33 +983,48 @@ def ak_ai_assistant(
 
     api_key = getattr(settings, "gemini_api_key", None) or GEMINI_API_KEY
     lang_directive = {
-        "en": "Respond in clear, polite English.",
+        "en": "Respond in clear, structured ChatGPT-style English using Markdown headings/bullets.",
         "kn": "Respond clearly in natural Kannada (ಕನ್ನಡ script).",
-        "both": "Respond clearly in BOTH English AND Kannada (ಕನ್ನಡ) with two short labeled sections: 'English:' and 'ಕನ್ನಡ:'.",
+        "both": "Respond clearly in BOTH English AND Kannada (ಕನ್ನಡ) with two well-structured labeled sections: '**English:**' and '**ಕನ್ನಡ:**'.",
     }[target_lang]
 
     if api_key:
         try:
             sys_prompt = (
-                f"You are AKTP AI Enquiry & Academic Assistant for {settings.tuition_name} (Director: {settings.director_name}). "
-                f"{lang_directive} "
-                "Answer portal enquiries (results, attendance, admissions, fees/receipts, staff/teacher/student login, timetables, contact) using ONLY the verified context below, plus concise academic help for Classes 1-10.\n\n"
+                f"You are AKTP AI Help Bot — a smart ChatGPT-style Institutional & Academic Assistant for {settings.tuition_name} (Director: {settings.director_name}). "
+                f"{lang_directive}\n"
+                "Capabilities & Rules:\n"
+                "1. If an AK Roll Number (like AK001) appears, display that student's exact verified exam result & marks from the context cleanly (never invent scores).\n"
+                "2. If asked about Teachers, Staff, or Admin details, list the exact live directory details from the context (never expose passwords).\n"
+                "3. If asked ANY syllabus, subject, chapter, formula, science/math/English concept, or study question (from LKG / UKG up to Class 10 CBSE/ICSE/State Board), give a thorough, helpful ChatGPT-style explanation with key syllabus points & study guidance!\n"
+                "4. Answer portal queries (results `/results`, overall marksheet `/overall-marksheet`, quizzes, fees, attendance, timetables, login links `/login/teacher`, `/login/staff`, `/login/student`, `/login/parent`) accurately.\n\n"
+                "=== LIVE INSTITUTION CONTEXT ===\n"
                 + "\n".join(context_lines)
             )
+            gemini_contents = []
+            for h in (payload.history or [])[-6:]:
+                h_txt = str(h.get("text") or "").strip()
+                if not h_txt:
+                    continue
+                h_role = "model" if str(h.get("role") or "").lower() in {"assistant", "model", "bot"} else "user"
+                gemini_contents.append({"role": h_role, "parts": [{"text": h_txt[:1200]}]})
+            gemini_contents.append({"role": "user", "parts": [{"text": q_text}]})
+
             r = httpx.post(
                 f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
                 json={
-                    "contents": [{"role": "user", "parts": [{"text": f"{sys_prompt}\n\nUser question: {q_text}"}]}],
-                    "generationConfig": {"temperature": 0.4, "maxOutputTokens": 650},
+                    "systemInstruction": {"parts": [{"text": sys_prompt}]},
+                    "contents": gemini_contents,
+                    "generationConfig": {"temperature": 0.45, "maxOutputTokens": 1100},
                 },
-                timeout=12.0,
+                timeout=14.0,
             )
             if r.status_code == 200:
                 cands = r.json().get("candidates") or []
                 parts = cands[0].get("content", {}).get("parts", []) if cands else []
                 txt = "".join(p.get("text", "") for p in parts).strip()
                 if txt:
-                    return {"reply": txt, "mode": "GEMINI_LIVE", "language": target_lang}
+                    return {"reply": txt, "mode": "GEMINI_CHATGPT_LIVE", "language": target_lang}
         except Exception:
             pass
 
@@ -872,9 +1037,64 @@ def ak_ai_assistant(
             out = f"**English:**\n{en_text}\n\n**ಕನ್ನಡ:**\n{kn_text}"
         return {"reply": out, "mode": "AKTP_GROUNDED", "language": target_lang}
 
-    if any(w in q_lower for w in ["result", "mark", "marks card", "rank", "download", "score"]) or any(w in q_text for w in ["ಫಲಿತಾಂಶ", "ಅಂಕ", "ರಿಸಲ್ಟ್"]):
-        en = "View & download your digitally signed AK Tuition Marks Card at **/results** using your Register No. (`AK001A`) + Captcha, OR Registered Mobile OTP + Captcha. Results stay active for 15 days after declaration."
-        kn = "ನಿಮ್ಮ ಅಧಿಕೃತ ಸಹಿ ಮಾಡಿದ AK Tuition ಅಂಕಪಟ್ಟಿಯನ್ನು **/results** ಪುಟದಲ್ಲಿ ನೋಂದಣಿ ಸಂಖ್ಯೆ (`AK001A`) + ಕ್ಯಾಪ್ಚಾ ಅಥವಾ ನೋಂದಾಯಿತ ಮೊಬೈಲ್ OTP + ಕ್ಯಾಪ್ಚಾ ಮೂಲಕ ಡೌನ್‌ಲೋಡ್ ಮಾಡಬಹುದು. ಫಲಿತಾಂಶ ಪ್ರಕಟವಾದ 15 ದಿನಗಳವರೆಗೆ ಲಭ್ಯವಿರುತ್ತದೆ."
+    # Explicit AK Roll Number entered -> immediate live DB scorecard reply
+    if roll_code and roll_en:
+        return _fmt_reply(roll_en, roll_kn)
+
+    # Teacher / Staff / Admin directory request
+    if any(w in q_lower for w in ["teacher", "faculty", "sir", "madam", "staff", "admin", "director", "principal", "contact detail", "who teaches", "hod"]) or any(w in q_text for w in ["ಶಿಕ್ಷಕ", "ಸಿಬ್ಬಂದಿ", "ನಿರ್ದೇಶಕ"]):
+        t_block = "\n".join(directory["teacher_lines"]) if directory["teacher_lines"] else "- Faculty registered on Teacher Portal (`/login/teacher`)"
+        s_block = "\n".join(directory["staff_lines"]) if directory["staff_lines"] else "- Exam & Fee Office Staff (`/login/staff`)"
+        a_block = "\n".join(directory["admin_lines"])
+        en = (
+            f"### {settings.tuition_name} — Admin, Teachers & Staff Directory\n"
+            f"**Administrator / Controller of Examinations:**\n{a_block}\n\n"
+            f"**Faculty & Teachers (`/login/teacher`):**\n{t_block}\n\n"
+            f"**Authorized Office Staff (`/login/staff`):**\n{s_block}\n\n"
+            f"**Address:** {settings.address}"
+        )
+        kn = (
+            f"### {settings.tuition_name} — ಆಡಳಿತ, ಶಿಕ್ಷಕರು ಮತ್ತು ಸಿಬ್ಬಂದಿ ವಿವರಗಳು\n"
+            f"**ನಿರ್ದೇಶಕರು / ಪರೀಕ್ಷಾ ನಿಯಂತ್ರಕರು (`/login/admin`):**\n{a_block}\n\n"
+            f"**ಶಿಕ್ಷಕ ವೃಂದ (`/login/teacher`):**\n{t_block}\n\n"
+            f"**ಕಚೇರಿ ಸಿಬ್ಬಂದಿ (`/login/staff`):**\n{s_block}"
+        )
+        return _fmt_reply(en, kn)
+
+    # Syllabus, Class Topics, Quiz & Academic Study Help
+    if any(w in q_lower for w in ["syllabus", "subject", "chapter", "topic", "lkg", "ukg", "nursery", "class ", "1st", "2nd", "10th", "math", "science", "physics", "chemistry", "biology", "english", "social", "kannada", "hindi", "quiz", "portion", "study"]) or any(w in q_text for w in ["ಪಠ್ಯಕ್ರಮ", "ವಿಷಯ", "ಪಾಠ", "ಕ್ವಿಜ್"]):
+        qz_block = "\n".join(directory["quiz_lines"]) if directory["quiz_lines"] else "- Active quizzes accessible via your Teacher's shared `/quiz/AKQZ-...` link."
+        en = (
+            f"### {settings.tuition_name} — Syllabus & Academic Guide ({settings.academic_year_label})\n"
+            f"**Active Classes:** {directory['class_names']}\n"
+            f"**Portal Subjects:** {directory['subj_names']}\n\n"
+            "**Structured Syllabus Coverage:**\n"
+            "- **LKG / UKG:** Alphabet phonics (A–Z), Tracing patterns, Picture Counting (1–100), Odd-One-Out, Shapes/Colors, Rhymes & Environmental Awareness.\n"
+            "- **Classes 1–5 (Primary):** Number operations, Time/Clock reading, Fractions & Geometry, Grammar & Reading Comprehension, General Science, Social Discovery & Kannada.\n"
+            "- **Classes 6–8 (Middle School):** Algebra, Integers & Mensuration, Physics/Chemistry/Biology fundamentals, History, Civics, Geography & Grammar.\n"
+            "- **Classes 9–10 (Board Prep):** Real Numbers, Quadratic Equations, Trigonometry, Triangles & Statistics, Chemical Reactions, Electricity & Magnetism, Life Processes, Board-level Writing & Social Science.\n\n"
+            f"**Live Online Quizzes:**\n{qz_block}\n"
+            "*(Ask any specific chapter or topic question — e.g. 'Explain Quadratic Formula' or 'Enter AK001 for instant result'.)*"
+        )
+        kn = (
+            f"### {settings.tuition_name} — ಪಠ್ಯಕ್ರಮ ಮತ್ತು ಶೈಕ್ಷಣಿಕ ಮಾರ್ಗದರ್ಶಿ ({settings.academic_year_label})\n"
+            f"**ಲಭ್ಯ ತರಗತಿಗಳು:** {directory['class_names']}\n"
+            f"**ವಿಷಯಗಳು:** {directory['subj_names']}\n\n"
+            "- **LKG / UKG:** ಅಕ್ಷರ ಅಭ್ಯಾಸ, ಚಿತ್ರ ಎಣಿಕೆ, ಆಕಾರಗಳು ಮತ್ತು ಚಟುವಟಿಕೆ ಆಧಾರಿತ ಕಲಿಕೆ.\n"
+            "- **1–5ನೇ ತರಗತಿ:** ಗಣಿತ ಮೂಲಾಂಶಗಳು, ಸಮಯ, ಭಿನ್ನರಾಶಿ, ವಿಜ್ಞಾನ, ಇಂಗ್ಲಿಷ್ ಮತ್ತು ಕನ್ನಡ.\n"
+            "- **6–10ನೇ ತರಗತಿ:** ಬೀಜಗಣಿತ, ತ್ರಿಕೋನಮಿತಿ, ಭೌತಶಾಸ್ತ್ರ, ರಸಾಯನಶಾಸ್ತ್ರ, ಜೀವಶಾಸ್ತ್ರ, ಸಮಾಜ ವಿಜ್ಞಾನ ಮತ್ತು ಬೋರ್ಡ್ ಪರೀಕ್ಷಾ ಸಿದ್ಧತೆ."
+        )
+        return _fmt_reply(en, kn)
+
+    if any(w in q_lower for w in ["result", "mark", "marks card", "rank", "download", "score", "roll"]) or any(w in q_text for w in ["ಫಲಿತಾಂಶ", "ಅಂಕ", "ರಿಸಲ್ಟ್"]):
+        en = (
+            "Enter your **AK Roll Number** right here (for example, type **`AK001`**) to view your marks immediately, "
+            "or download your digitally signed Marks Card PDF at **/results** (`/overall-marksheet` for complete class marksheet)."
+        )
+        kn = (
+            "ನಿಮ್ಮ **AK ರೋಲ್ ಸಂಖ್ಯೆಯನ್ನು** (ಉದಾ: **`AK001`**) ಇಲ್ಲಿಯೇ ನಮೂದಿಸಿದರೆ ತಕ್ಷಣ ಅಂಕಗಳನ್ನು ತೋರಿಸಲಾಗುತ್ತದೆ, "
+            "ಅಥವಾ ಅಧಿಕೃತ PDF ಅಂಕಪಟ್ಟಿಯನ್ನು **/results** ನಲ್ಲಿ ಡೌನ್‌ಲೋಡ್ ಮಾಡಿ."
+        )
         if user_summary:
             en = f"{user_summary}\n\n{en}"
         return _fmt_reply(en, kn)
@@ -899,38 +1119,40 @@ def ak_ai_assistant(
             kn = "ಪ್ರಸ್ತುತ ಯಾವುದೇ ಹೊಸ ಪರೀಕ್ಷಾ ವೇಳಾಪಟ್ಟಿ ಪ್ರಕಟವಾಗಿಲ್ಲ. ದಯವಿಟ್ಟು ಪ್ರಕಟಣೆಗಳು (Notices) ವಿಭಾಗವನ್ನು ಪರಿಶೀಲಿಸಿ."
         return _fmt_reply(en, kn)
 
-    if any(w in q_lower for w in ["contact", "phone", "director", "akash", "email", "address", "admission", "join"]) or any(w in q_text for w in ["ಸಂಪರ್ಕ", "ಪ್ರವೇಶ", "ದಾಖಲಾತಿ", "ಫೋನ್"]):
-        en = f"**{settings.tuition_name}** (Classes 1–10) is led by **{settings.director_name}** ({settings.director_designation}). Phone: **{settings.phone}** • Email: **{settings.email}** • Address: {settings.address}."
-        kn = f"**{settings.tuition_name}** (1 ರಿಂದ 10ನೇ ತರಗತಿ) ಸಂಸ್ಥೆಯ ನಿರ್ದೇಶಕರು **{settings.director_name}**. ಸಂಪರ್ಕ ಸಂಖ್ಯೆ: **{settings.phone}** • ಇಮೇಲ್: **{settings.email}** • ವಿಳಾಸ: {settings.address}."
+    if any(w in q_lower for w in ["contact", "phone", "akash", "email", "address", "admission", "join"]) or any(w in q_text for w in ["ಸಂಪರ್ಕ", "ಪ್ರವೇಶ", "ದಾಖಲಾತಿ", "ಫೋನ್"]):
+        en = f"**{settings.tuition_name}** (LKG, UKG & Classes 1–10) is led by **{settings.director_name}** ({settings.director_designation}). Phone: **{settings.phone}** • Email: **{settings.email}** • Address: {settings.address}."
+        kn = f"**{settings.tuition_name}** (LKG, UKG ಮತ್ತು 1–10ನೇ ತರಗತಿ) ಸಂಸ್ಥೆಯ ನಿರ್ದೇಶಕರು **{settings.director_name}**. ಸಂಪರ್ಕ ಸಂಖ್ಯೆ: **{settings.phone}** • ಇಮೇಲ್: **{settings.email}** • ವಿಳಾಸ: {settings.address}."
         return _fmt_reply(en, kn)
 
-    if any(w in q_lower for w in ["signup", "sign up", "register", "login", "password", "otp", "staff", "portal"]) or any(w in q_text for w in ["ಲಾಗಿನ್", "ಪಾಸ್‌ವರ್ಡ್", "ನೋಂದಣಿ"]):
+    if any(w in q_lower for w in ["signup", "sign up", "register", "login", "password", "otp", "portal"]) or any(w in q_text for w in ["ಲಾಗಿನ್", "ಪಾಸ್‌ವರ್ಡ್", "ನೋಂದಣಿ"]):
         en = (
             "**AKTP Portal Access Guide:**\n"
             "• **Results (`/results`):** AK Reg No (`AK001A`) + Captcha or Mobile OTP.\n"
-            "• **Student Sign Up:** Use *New Student Sign Up* with Name, Class & Phone to get instant login credentials.\n"
-            "• **Parent:** Login with your registered phone number.\n"
-            "• **Staff / Teacher / Admin:** Use Staff, Teacher, or Administrator tabs on the portal."
+            "• **Student Portal (`/login/student`)** & **Parent Portal (`/login/parent`)**.\n"
+            "• **Teacher Portal (`/login/teacher`):** Teachers & Valuation Cover Sheets.\n"
+            "• **Staff (`/login/staff`), Partner College (`/login/partner`), & Admin (`/login/admin`).**"
         )
         kn = (
             "**AKTP ಪೋರ್ಟಲ್ ಬಳಕೆ ಮಾರ್ಗದರ್ಶಿ:**\n"
             "• **ಫಲಿತಾಂಶ (`/results`):** ನೋಂದಣಿ ಸಂಖ್ಯೆ (`AK001A`) + ಕ್ಯಾಪ್ಚಾ ಅಥವಾ ಮೊಬೈಲ್ OTP ಮೂಲಕ.\n"
-            "• **ಹೊಸ ವಿದ್ಯಾರ್ಥಿ ನೋಂದಣಿ:** ಹೆಸರು, ತರಗತಿ ಮತ್ತು ಮೊಬೈಲ್ ಸಂಖ್ಯೆಯೊಂದಿಗೆ ತಕ್ಷಣ ಲಾಗಿನ್ ಐಡಿ ಪಡೆಯಿರಿ.\n"
-            "• **ಪೋಷಕರು:** ನೋಂದಾಯಿತ ಫೋನ್ ಸಂಖ್ಯೆಯಿಂದ ನೇರವಾಗಿ ಲಾಗಿನ್ ಆಗಬಹುದು.\n"
-            "• **ಸಿಬ್ಬಂದಿ / ಶಿಕ್ಷಕರು / ನಿರ್ವಹಣೆ:** ಪೋರ್ಟಲ್‌ನ ಸಂಬಂಧಿತ ಟ್ಯಾಬ್‌ಗಳನ್ನು ಬಳಸಿ."
+            "• **ವಿದ್ಯಾರ್ಥಿ (`/login/student`), ಪೋಷಕರು (`/login/parent`), ಶಿಕ್ಷಕರು (`/login/teacher`), ಸಿಬ್ಬಂದಿ (`/login/staff`) ಮತ್ತು ಆಡಳಿತ (`/login/admin`).**"
         )
         return _fmt_reply(en, kn)
 
     return _fmt_reply(
         (
-            f"Welcome to **{settings.tuition_name} AI Enquiry Desk** (Classes 1–10).\n"
-            "Ask about **Results (`/results`), Fee Receipts, Attendance, Exam Timetables, New Student Sign Up, Staff/Teacher Portal**, or contact details "
-            f"(**{settings.phone}**)."
+            f"Welcome to **{settings.tuition_name} AI Help Bot** (LKG, UKG & Classes 1–10).\n"
+            "You can ask anything like ChatGPT:\n"
+            "• Type an **AK Roll Number** (e.g. `AK001`) to see instant published exam results\n"
+            "• Ask for **Syllabus / Subjects / Chapters / Study Topics**\n"
+            "• Ask for **Teacher, Staff & Admin Details**\n"
+            f"• Ask about **Fees, Attendance, Live Quizzes (`/quiz/...`), or Admissions** (**{settings.phone}**)"
         ),
         (
-            f"**{settings.tuition_name} AI ವಿಚಾರಣಾ ಕೇಂದ್ರಕ್ಕೆ** ಸ್ವಾಗತ (1 ರಿಂದ 10ನೇ ತರಗತಿ).\n"
-            "ನೀವು **ಫಲಿತಾಂಶ (`/results`), ಶುಲ್ಕ ರಸೀದಿ, ಹಾಜರಾತಿ, ಪರೀಕ್ಷಾ ವೇಳಾಪಟ್ಟಿ, ಹೊಸ ವಿದ್ಯಾರ್ಥಿ ನೋಂದಣಿ, ಸಿಬ್ಬಂದಿ ಪೋರ್ಟಲ್** ಅಥವಾ ಸಂಪರ್ಕ ಮಾಹಿತಿ "
-            f"(**{settings.phone}**) ಕುರಿತು ಕನ್ನಡ ಅಥವಾ ಇಂಗ್ಲಿಷ್‌ನಲ್ಲಿ ಪ್ರಶ್ನೆಗಳನ್ನು ಕೇಳಬಹುದು."
+            f"**{settings.tuition_name} AI ಸಹಾಯಕ ಬೋಟ್‌ಗೆ** ಸ್ವಾಗತ (LKG, UKG ಮತ್ತು 1–10ನೇ ತರಗತಿ).\n"
+            "• ನಿಮ್ಮ **AK ರೋಲ್ ಸಂಖ್ಯೆ** (ಉದಾ: `AK001`) ನಮೂದಿಸಿ ತಕ್ಷಣ ಫಲಿತಾಂಶ ನೋಡಿ\n"
+            "• **ಪಠ್ಯಕ್ರಮ (Syllabus), ವಿಷಯಗಳು ಮತ್ತು ಅಧ್ಯಯನ ಸಹಾಯ** ಕೇಳಿ\n"
+            f"• **ಶಿಕ್ಷಕರು, ಸಿಬ್ಬಂದಿ ಮತ್ತು ನಿರ್ದೇಶಕರ ಮಾಹಿತಿ** ಪಡೆಯಿರಿ (**{settings.phone}**)"
         ),
     )
 
