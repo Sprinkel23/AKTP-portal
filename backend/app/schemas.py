@@ -398,6 +398,8 @@ class SettingsUpdate(BaseModel):
     telegram_chat_id: Optional[str] = None
     auto_notify_group_on_events: Optional[bool] = None
     gemini_api_key: Optional[str] = None
+    openai_api_key: Optional[str] = None
+    openai_model: Optional[str] = None
     notification_templates: Optional[dict] = None
 
 

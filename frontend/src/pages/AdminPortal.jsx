@@ -3695,10 +3695,36 @@ export default function AdminPortal() {
                     className="w-full rounded border px-2.5 py-1.5 bg-white"
                   />
                   <input
-                    placeholder={settings.has_gemini_api_key ? "Google Gemini API Key (configured)" : "Google Gemini API Key (AI Question Paper & Bilingual Enquiry Bot)"}
+                    type="password"
+                    autoComplete="off"
+                    value={settings.openai_api_key || ""}
+                    placeholder={settings.has_openai_api_key ? "OpenAI / ChatGPT / Groq API Key (configured — leave blank to keep)" : "OpenAI ChatGPT (sk-...) or Groq (gsk_...) API Key"}
+                    onChange={(e) => setSettings({ ...settings, openai_api_key: e.target.value })}
+                    className="w-full rounded border px-2.5 py-1.5 bg-white"
+                  />
+                  <input
+                    value={settings.openai_model || ""}
+                    placeholder="AI Model (default: gpt-4o-mini or llama-3.3-70b-versatile)"
+                    onChange={(e) => setSettings({ ...settings, openai_model: e.target.value })}
+                    className="w-full rounded border px-2.5 py-1.5 bg-white"
+                  />
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={settings.gemini_api_key || ""}
+                    placeholder={settings.has_gemini_api_key ? "Google Gemini API Key (configured — leave blank to keep)" : "Google Gemini API Key (AI Question Paper & Bilingual Enquiry Bot)"}
                     onChange={(e) => setSettings({ ...settings, gemini_api_key: e.target.value })}
                     className="sm:col-span-2 w-full rounded border px-2.5 py-1.5 bg-white"
                   />
+                  <div className="sm:col-span-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                    <span className={`px-2 py-0.5 rounded-full font-semibold ${settings.has_openai_api_key ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"}`}>
+                      ChatGPT / Groq Key: {settings.has_openai_api_key ? "Configured" : "Not Set"}
+                    </span>
+                    <span className={`px-2 py-0.5 rounded-full font-semibold ${settings.has_gemini_api_key ? "bg-emerald-100 text-emerald-800" : "bg-slate-200 text-slate-700"}`}>
+                      Gemini Key: {settings.has_gemini_api_key ? "Configured" : "Not Set"}
+                    </span>
+                    <span>Even without an API key, AKTP AI Bot solves Math &amp; answers General Knowledge live.</span>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 pt-1 border-t">
@@ -3725,6 +3751,22 @@ export default function AdminPortal() {
                     className="px-3.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
                   >
                     Save &amp; Test Gateway Now
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await api.put("/api/admin/settings", settings);
+                        const res = await api.post("/api/admin/settings/test-ai");
+                        notify(`AI Bot (${res.data.mode}): ${res.data.reply}`, res.data.ok ? "success" : "info");
+                        loadAll();
+                      } catch (err) {
+                        notify(err.response?.data?.detail || "AI Bot test failed.", "error");
+                      }
+                    }}
+                    className="px-3.5 py-1.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white font-bold"
+                  >
+                    Save &amp; Test AI Bot Key
                   </button>
                 </div>
               </div>

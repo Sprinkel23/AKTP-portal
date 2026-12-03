@@ -31,7 +31,15 @@ from app.services.helpers import (
     serialize_certificate,
 )
 from app.services.notifications import build_direct_links, send_notification
-from app.services.ai_subject_engine import build_subject_answer, extract_diagram_block, infer_diagram_for_topic
+from app.services.ai_subject_engine import (
+    build_generic_study_fallback,
+    build_subject_answer,
+    call_live_llm,
+    extract_diagram_block,
+    infer_diagram_for_topic,
+    lookup_wikipedia_answer,
+    solve_math_query,
+)
 from app.services.pdf_generator import _doc_signature_hash, generate_fee_receipt_pdf, generate_marks_card_pdf, generate_overall_result_sheet_pdf, generate_salary_slip_pdf, number_to_words, result_division
 
 router = APIRouter(prefix="/api/public", tags=["Public"])
@@ -979,68 +987,22 @@ def ak_ai_assistant(
         ex_list = "; ".join(f"{e.name} ({e.school_class.name if e.school_class else ''}: {e.start_date} to {e.end_date})" for e in upcoming)
         context_lines.append(f"Upcoming published examinations: {ex_list}.")
 
-    api_key = getattr(settings, "gemini_api_key", None) or GEMINI_API_KEY
     lang_directive = {
         "en": "Respond in clear, structured ChatGPT-style English using Markdown headings/bullets.",
         "kn": "Respond clearly in natural Kannada (ಕನ್ನಡ script).",
         "both": "Respond clearly in BOTH English AND Kannada (ಕನ್ನಡ) with two well-structured labeled sections: '**English:**' and '**ಕನ್ನಡ:**'.",
     }[target_lang]
 
-    if api_key:
-        try:
-            sys_prompt = (
-                f"You are AKTP AI Help Bot — a smart ChatGPT-style Institutional & Academic Assistant for {settings.tuition_name} (Director: {settings.director_name}). "
-                f"{lang_directive}\n"
-                "Capabilities & Rules:\n"
-                "1. If an AK Roll Number (like AK001) appears, display that student's exact verified exam result & marks from the context cleanly (never invent scores).\n"
-                "2. If asked about Teachers, Staff, or Admin details, list the exact live directory details from the context (never expose passwords).\n"
-                "3. Act like ChatGPT for ANY academic subject question (LKG/UKG through Class 10: Math, Science, Physics, Chemistry, Biology, English Grammar, History/Civics/Geography, Computer Science): give clear headings, formulas, solved examples, and study steps.\n"
-                "4. DIAGRAM GENERATION: Whenever the user asks for a diagram, flowchart, visual, OR a visual science/math topic helps (photosynthesis, water cycle, cell, electric circuit, atom, reflection, pythagoras, circle, fractions, clock, number_line, or any custom flowchart), append ONE JSON block at the very end:\n"
-                '<diagram>{"kind":"photosynthesis|water_cycle|circuit|pythagoras|circle|atom|cell|reflection|fractions|clock|number_line|flowchart","title":"Short Diagram Title","nodes":[{"step":"Step 1","detail":"Short label"}]}</diagram>\n'
-                "5. Answer portal queries (results `/results`, overall marksheet `/overall-marksheet`, quizzes, fees, attendance, timetables, login links `/login/teacher`, `/login/staff`, `/login/student`, `/login/parent`) accurately.\n\n"
-                "=== LIVE INSTITUTION CONTEXT ===\n"
-                + "\n".join(context_lines)
-            )
-            gemini_contents = []
-            for h in (payload.history or [])[-6:]:
-                h_txt = str(h.get("text") or "").strip()
-                if not h_txt:
-                    continue
-                h_role = "model" if str(h.get("role") or "").lower() in {"assistant", "model", "bot"} else "user"
-                gemini_contents.append({"role": h_role, "parts": [{"text": h_txt[:1200]}]})
-            gemini_contents.append({"role": "user", "parts": [{"text": q_text}]})
-
-            r = httpx.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={api_key}",
-                json={
-                    "systemInstruction": {"parts": [{"text": sys_prompt}]},
-                    "contents": gemini_contents,
-                    "generationConfig": {"temperature": 0.45, "maxOutputTokens": 1200},
-                },
-                timeout=14.0,
-            )
-            if r.status_code == 200:
-                cands = r.json().get("candidates") or []
-                parts = cands[0].get("content", {}).get("parts", []) if cands else []
-                txt = "".join(p.get("text", "") for p in parts).strip()
-                if txt:
-                    clean_txt, parsed_diag = extract_diagram_block(txt)
-                    if not parsed_diag:
-                        parsed_diag = infer_diagram_for_topic(q_text)
-                    return {"reply": clean_txt, "diagram": parsed_diag, "mode": "GEMINI_CHATGPT_LIVE", "language": target_lang}
-        except Exception:
-            pass
-
-    def _fmt_reply(en_text: str, kn_text: str, diagram: Optional[dict] = None) -> dict:
+    def _fmt_reply(en_text: str, kn_text: str, diagram: Optional[dict] = None, mode: str = "AKTP_GROUNDED") -> dict:
         if target_lang == "en":
             out = en_text
         elif target_lang == "kn":
             out = kn_text
         else:
             out = f"**English:**\n{en_text}\n\n**ಕನ್ನಡ:**\n{kn_text}"
-        return {"reply": out, "diagram": diagram, "mode": "AKTP_GROUNDED", "language": target_lang}
+        return {"reply": out, "diagram": diagram, "mode": mode, "language": target_lang}
 
-    # Block private login credential leaks in public/non-admin AI chat
+    # Block private login credential leaks in public/non-admin AI chat BEFORE any LLM call
     is_admin_caller = bool(current_user and current_user.role and current_user.role.name == "admin")
     cred_keywords = ("credential", "password", "passcode", "username", "login id", "user id", "pin ", "download pin", "secret")
     if not is_admin_caller and (
@@ -1063,6 +1025,31 @@ def ak_ai_assistant(
             "ಅಧಿಕೃತ ವಿವರಗಳಿಗಾಗಿ **Admin Portal (`/login/admin`)** ಬಳಸಿ."
         )
         return _fmt_reply(en_sec, kn_sec)
+
+    sys_prompt = (
+        f"You are AKTP AI Help Bot — a smart ChatGPT-style Institutional & Academic Assistant for {settings.tuition_name} (Director: {settings.director_name}). "
+        f"{lang_directive}\n"
+        "Capabilities & Rules:\n"
+        "1. If an AK Roll Number (like AK001) appears, display that student's exact verified exam result & marks from the context cleanly (never invent scores).\n"
+        "2. If asked about Teachers, Staff, or Admin details, list the exact live directory details from the context (never expose passwords).\n"
+        "3. Act like ChatGPT for ANY question (academics from LKG/UKG through Class 10, math calculations, coding, science, general knowledge, history, writing): give clear headings, formulas, solved examples, and study steps.\n"
+        "4. DIAGRAM GENERATION: Whenever the user asks for a diagram, flowchart, visual, OR a visual science/math topic helps (photosynthesis, water cycle, cell, electric circuit, atom, reflection, pythagoras, circle, fractions, clock, number_line, or any custom flowchart), append ONE JSON block at the very end:\n"
+        '<diagram>{"kind":"photosynthesis|water_cycle|circuit|pythagoras|circle|atom|cell|reflection|fractions|clock|number_line|flowchart","title":"Short Diagram Title","nodes":[{"step":"Step 1","detail":"Short label"}]}</diagram>\n'
+        "5. Answer portal queries (results `/results`, overall marksheet `/overall-marksheet`, quizzes, fees, attendance, timetables, login links `/login/teacher`, `/login/staff`, `/login/student`, `/login/parent`) accurately.\n\n"
+        "=== LIVE INSTITUTION CONTEXT ===\n"
+        + "\n".join(context_lines)
+    )
+    live_txt, live_mode = call_live_llm(
+        settings,
+        sys_prompt=sys_prompt,
+        history=payload.history or [],
+        user_prompt=q_text,
+    )
+    if live_txt:
+        clean_txt, parsed_diag = extract_diagram_block(live_txt)
+        if not parsed_diag:
+            parsed_diag = infer_diagram_for_topic(q_text)
+        return {"reply": clean_txt, "diagram": parsed_diag, "mode": live_mode or "CHATGPT_LIVE", "language": target_lang}
 
     # Explicit AK Roll Number entered -> immediate live DB scorecard reply
     if roll_code and roll_en:
@@ -1087,6 +1074,11 @@ def ak_ai_assistant(
             f"**ಕಚೇರಿ ಸಿಬ್ಬಂದಿ (`/login/staff`):**\n{s_block}"
         )
         return _fmt_reply(en, kn)
+
+    # Real-time Math & Algebra Solver (arithmetic, %, linear & quadratic equations)
+    math_ans = solve_math_query(q_text)
+    if math_ans:
+        return _fmt_reply(math_ans[0], math_ans[1], diagram=math_ans[2], mode="AKTP_MATH_SOLVER")
 
     # Subject & Visual Diagram Knowledge Engine (before generic syllabus overview unless explicitly asking for overall syllabus list)
     wants_overall_syllabus = any(w in q_lower for w in ["syllabus", "portion", "curriculum", "subjects taught"]) and not infer_diagram_for_topic(q_text)
@@ -1143,7 +1135,7 @@ def ak_ai_assistant(
         kn = "ವಿದ್ಯಾರ್ಥಿಗಳು ಮತ್ತು ಪೋಷಕರು Student ಅಥವಾ Parent ಪೋರ್ಟಲ್‌ನಲ್ಲಿ ಹಾಜರಾತಿ ಶೇಕಡಾವಾರು ಮತ್ತು ಗೈರು ಹಾಜರಾದ ದಿನಾಂಕಗಳನ್ನು ನೋಡಬಹುದು. ವಿದ್ಯಾರ್ಥಿ ಗೈರುಹಾಜರಾದರೆ ನೋಂದಾಯಿತ ಸಂಖ್ಯೆಗೆ ತಕ್ಷಣ ಸಂದೇಶ ಕಳುಹಿಸಲಾಗುತ್ತದೆ."
         return _fmt_reply(en, kn)
 
-    if any(w in q_lower for w in ["exam", "timetable", "schedule", "date", "question"]) or any(w in q_text for w in ["ಪರೀಕ್ಷೆ", "ವೇಳಾಪಟ್ಟಿ", "ಪ್ರಶ್ನೆಪತ್ರಿಕೆ"]):
+    if any(w in q_lower for w in ["exam", "timetable", "schedule", "date", "question paper"]) or any(w in q_text for w in ["ಪರೀಕ್ಷೆ", "ವೇಳಾಪಟ್ಟಿ", "ಪ್ರಶ್ನೆಪತ್ರಿಕೆ"]):
         if upcoming:
             ex_lines = "\n".join(f"- **{e.name}** ({e.school_class.name if e.school_class else ''}): {e.start_date} to {e.end_date}" for e in upcoming)
             en = f"Upcoming published examinations:\n{ex_lines}"
@@ -1173,19 +1165,28 @@ def ak_ai_assistant(
         )
         return _fmt_reply(en, kn)
 
+    # Open-ended ChatGPT-like General Knowledge via live Wikipedia Search + Summary API
+    wiki_ans = lookup_wikipedia_answer(q_text)
+    if wiki_ans:
+        return _fmt_reply(wiki_ans[0], wiki_ans[1], diagram=wiki_ans[2], mode="WIKI_KNOWLEDGE")
+
+    fallback_ans = build_generic_study_fallback(q_text)
+    if fallback_ans:
+        return _fmt_reply(fallback_ans[0], fallback_ans[1], diagram=fallback_ans[2])
+
     return _fmt_reply(
         (
             f"Welcome to **{settings.tuition_name} AI Help Bot** (LKG, UKG & Classes 1–10).\n"
             "You can ask anything like ChatGPT:\n"
             "• Type an **AK Roll Number** (e.g. `AK001`) to see instant published exam results\n"
-            "• Ask for **Syllabus / Subjects / Chapters / Study Topics**\n"
-            "• Ask for **Teacher, Staff & Admin Details**\n"
-            f"• Ask about **Fees, Attendance, Live Quizzes (`/quiz/...`), or Admissions** (**{settings.phone}**)"
+            "• Solve Math & Equations (`Solve 2x + 5 = 15`, `x^2 - 7x + 12 = 0`, `15% of 200`)\n"
+            "• Ask any **Science, History, General Knowledge, or Diagram** question (e.g. `Explain Black hole`, `Draw Photosynthesis`)\n"
+            "• Ask for **Teacher, Staff & Admin Details** or **Syllabus, Fees, Live Quizzes & Admissions**"
         ),
         (
             f"**{settings.tuition_name} AI ಸಹಾಯಕ ಬೋಟ್‌ಗೆ** ಸ್ವಾಗತ (LKG, UKG ಮತ್ತು 1–10ನೇ ತರಗತಿ).\n"
             "• ನಿಮ್ಮ **AK ರೋಲ್ ಸಂಖ್ಯೆ** (ಉದಾ: `AK001`) ನಮೂದಿಸಿ ತಕ್ಷಣ ಫಲಿತಾಂಶ ನೋಡಿ\n"
-            "• **ಪಠ್ಯಕ್ರಮ (Syllabus), ವಿಷಯಗಳು ಮತ್ತು ಅಧ್ಯಯನ ಸಹಾಯ** ಕೇಳಿ\n"
+            "• **ಗಣಿತ ಸಮಸ್ಯೆಗಳು, ವಿಜ್ಞಾನ, ಸಾಮಾನ್ಯ ಜ್ಞಾನ ಮತ್ತು ಪಠ್ಯಕ್ರಮ** ಕುರಿತು ಏನನ್ನಾದರೂ ಕೇಳಿ\n"
             f"• **ಶಿಕ್ಷಕರು, ಸಿಬ್ಬಂದಿ ಮತ್ತು ನಿರ್ದೇಶಕರ ಮಾಹಿತಿ** ಪಡೆಯಿರಿ (**{settings.phone}**)"
         ),
     )

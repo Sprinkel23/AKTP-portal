@@ -1,6 +1,14 @@
+import ast
 import json
+import math
+import operator
 import re
 from typing import Optional
+from urllib.parse import quote
+
+import httpx
+
+from app.config import GEMINI_API_KEY, OPENAI_API_KEY, OPENAI_BASE_URL, OPENAI_MODEL
 
 
 def extract_diagram_block(raw_text: str) -> tuple[str, Optional[dict]]:
@@ -282,44 +290,391 @@ def build_subject_answer(q_text: str) -> Optional[tuple[str, str, Optional[dict]
         kn = "**ಇಂಗ್ಲಿಷ್ ವ್ಯಾಕರಣ (Tenses & Voice):** ವರ್ತಮಾನ (Present), ಭೂತ (Past) ಮತ್ತು ಭವಿಷ್ಯತ್ (Future) ಕಾಲಗಳ ನಿಯಮಗಳನ್ನು ಮೇಲಿನ ಚಾರ್ಟ್‌ನಲ್ಲಿ ಸುಲಭವಾಗಿ ನೋಡಬಹುದು."
         return en, kn, diag_g
 
-    # If user explicitly asked a subject/concept question or asked to generate/draw a diagram on any topic
+    # Return None for open-ended queries so live LLM or Math/Wikipedia engines handle them cleanly first
+    return None
+
+
+def build_generic_study_fallback(q_text: str) -> Optional[tuple[str, str, Optional[dict]]]:
+    """Offline fallback structured study breakdown if neither live LLM nor Wikipedia returned a match."""
+    ql = (q_text or "").lower().strip()
+    diag = infer_diagram_for_topic(q_text)
     academic_signals = (
         "explain", "what is", "how does", "define", "formula", "solve", "derive", "difference between",
         "diagram", "draw", "sketch", "flowchart", "mind map", "example", "biology", "physics", "chemistry",
         "math", "history", "geography", "civics", "economics", "computer", "python", "science", "essay",
         "ukg", "lkg", "poem", "story", "questions", "notes", "summary",
     )
-    if diag or any(sig in ql for sig in academic_signals):
-        clean_topic = re.sub(
-            r"\b(please|can you|explain|generate|create|draw|make|a|an|the|neat|diagram|for|of|with|about)\b",
-            "",
-            q_text,
-            flags=re.I,
-        ).strip(" ?.-:") or q_text
-        if not diag:
-            diag = {
-                "kind": "flowchart",
-                "title": f"{clean_topic.title()[:48]} — Study Concept Map",
-                "nodes": [
-                    {"step": "1. Core Concept", "detail": clean_topic[:55]},
-                    {"step": "2. Key Rules / Principles", "detail": "Important definitions, laws & properties"},
-                    {"step": "3. Formula / Example", "detail": "Worked textbook illustration"},
-                    {"step": "4. Exam Check", "detail": "Remember units, keywords & neat labeling"},
-                ],
-            }
-        en = (
-            f"### {clean_topic.title()} — Structured Study Breakdown\n"
-            f"- **Core Concept:** *{clean_topic}* is covered under AK Tuition's curriculum with step-by-step conceptual clarity and visual understanding.\n"
-            "- **How to Master in Exams:**\n"
-            "  1. State the exact **definition** or governing principle clearly first.\n"
-            "  2. Write key **formulas / equations** cleanly inside a box (or draw a **neatly labeled diagram** shown above).\n"
-            "  3. Support with one concise solved example or real-life application.\n\n"
-            "*(Tip: Ask a specific formula or question like `'Solve x^2 - 5x + 6 = 0'`, `'Draw photosynthesis diagram'`, or `'Explain Ohm's Law'` for complete worked solutions!)*"
-        )
-        kn = (
-            f"**{clean_topic}:** ಪರೀಕ್ಷೆಯಲ್ಲಿ ಪೂರ್ಣ ಅಂಕ ಪಡೆಯಲು ಸ್ಪಷ್ಟ ವ್ಯಾಖ್ಯಾನ, ಪ್ರಮುಖ ಸೂತ್ರಗಳು ಮತ್ತು ಮೇಲಿನ ಚಿತ್ರ/ಚಾರ್ಟ್‌ನೊಂದಿಗೆ ಹಂತ-ಹಂತವಾಗಿ ಉತ್ತರಿಸಿ. "
-            "ನಿರ್ದಿಷ್ಟ ಪ್ರಶ್ನೆ ಅಥವಾ ಸಮೀಕರಣವನ್ನು ಕೇಳಿದರೆ ಪೂರ್ಣ ವಿವರಣೆಯನ್ನು ನೀಡಲಾಗುತ್ತದೆ."
-        )
-        return en, kn, diag
+    if not diag and not any(sig in ql for sig in academic_signals):
+        return None
+    clean_topic = re.sub(
+        r"\b(please|can you|explain|generate|create|draw|make|a|an|the|neat|diagram|for|of|with|about)\b",
+        "",
+        q_text,
+        flags=re.I,
+    ).strip(" ?.-:") or q_text
+    if not diag:
+        diag = {
+            "kind": "flowchart",
+            "title": f"{clean_topic.title()[:48]} — Study Concept Map",
+            "nodes": [
+                {"step": "1. Core Concept", "detail": clean_topic[:55]},
+                {"step": "2. Key Rules / Principles", "detail": "Important definitions, laws & properties"},
+                {"step": "3. Formula / Example", "detail": "Worked textbook illustration"},
+                {"step": "4. Exam Check", "detail": "Remember units, keywords & neat labeling"},
+            ],
+        }
+    en = (
+        f"### {clean_topic.title()} — Structured Study Breakdown\n"
+        f"- **Core Concept:** *{clean_topic}* is covered with step-by-step conceptual clarity and visual understanding.\n"
+        "- **How to Master in Exams:**\n"
+        "  1. State the exact **definition** or governing principle clearly first.\n"
+        "  2. Write key **formulas / equations** cleanly inside a box (or draw the **neatly labeled diagram** shown above).\n"
+        "  3. Support with one concise solved example or real-life application."
+    )
+    kn = (
+        f"**{clean_topic}:** ಪರೀಕ್ಷೆಯಲ್ಲಿ ಪೂರ್ಣ ಅಂಕ ಪಡೆಯಲು ಸ್ಪಷ್ಟ ವ್ಯಾಖ್ಯಾನ, ಪ್ರಮುಖ ಸೂತ್ರಗಳು ಮತ್ತು ಮೇಲಿನ ಚಿತ್ರ/ಚಾರ್ಟ್‌ನೊಂದಿಗೆ ಹಂತ-ಹಂತವಾಗಿ ಉತ್ತರಿಸಿ."
+    )
+    return en, kn, diag
 
+
+def call_live_llm(
+    settings,
+    *,
+    sys_prompt: str,
+    history: list[dict],
+    user_prompt: str,
+) -> tuple[Optional[str], Optional[str]]:
+    """
+    Route AI chat requests to OpenAI / ChatGPT, Groq, OpenRouter, or Google Gemini
+    whenever an admin-configured DB key or server env key is present.
+    """
+    openai_key = (getattr(settings, "openai_api_key", None) or OPENAI_API_KEY or "").strip()
+    if openai_key:
+        try:
+            if openai_key.startswith("gsk_"):
+                url = "https://api.groq.com/openai/v1/chat/completions"
+                default_model = "llama-3.3-70b-versatile"
+            elif openai_key.startswith("sk-or-"):
+                url = "https://openrouter.ai/api/v1/chat/completions"
+                default_model = "openai/gpt-4o-mini"
+            else:
+                url = f"{OPENAI_BASE_URL.rstrip('/')}/chat/completions"
+                default_model = OPENAI_MODEL or "gpt-4o-mini"
+            model_name = (getattr(settings, "openai_model", None) or "").strip() or default_model
+            messages = [{"role": "system", "content": sys_prompt}]
+            for h in (history or [])[-6:]:
+                h_txt = str(h.get("text") or "").strip()
+                if not h_txt:
+                    continue
+                h_role = "assistant" if str(h.get("role") or "").lower() in {"assistant", "model", "bot"} else "user"
+                messages.append({"role": h_role, "content": h_txt[:1200]})
+            messages.append({"role": "user", "content": user_prompt})
+            r = httpx.post(
+                url,
+                headers={"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"},
+                json={"model": model_name, "messages": messages, "temperature": 0.45, "max_tokens": 1200},
+                timeout=18.0,
+            )
+            if r.status_code == 200:
+                choices = r.json().get("choices") or []
+                txt = (choices[0].get("message", {}).get("content") or "").strip() if choices else ""
+                if txt:
+                    return txt, "CHATGPT_LIVE"
+        except Exception:
+            pass
+
+    gemini_key = (getattr(settings, "gemini_api_key", None) or GEMINI_API_KEY or "").strip()
+    if gemini_key:
+        try:
+            gemini_contents = []
+            for h in (history or [])[-6:]:
+                h_txt = str(h.get("text") or "").strip()
+                if not h_txt:
+                    continue
+                h_role = "model" if str(h.get("role") or "").lower() in {"assistant", "model", "bot"} else "user"
+                gemini_contents.append({"role": h_role, "parts": [{"text": h_txt[:1200]}]})
+            gemini_contents.append({"role": "user", "parts": [{"text": user_prompt}]})
+            r = httpx.post(
+                f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={gemini_key}",
+                json={
+                    "systemInstruction": {"parts": [{"text": sys_prompt}]},
+                    "contents": gemini_contents,
+                    "generationConfig": {"temperature": 0.45, "maxOutputTokens": 1200},
+                },
+                timeout=14.0,
+            )
+            if r.status_code == 200:
+                cands = r.json().get("candidates") or []
+                parts = cands[0].get("content", {}).get("parts", []) if cands else []
+                txt = "".join(p.get("text", "") for p in parts).strip()
+                if txt:
+                    return txt, "GEMINI_CHATGPT_LIVE"
+        except Exception:
+            pass
+
+    return None, None
+
+
+_SAFE_BINOPS = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Mod: operator.mod,
+}
+_SAFE_UNARYOPS = {ast.UAdd: operator.pos, ast.USub: operator.neg}
+
+
+def _safe_eval_ast(node, x_val: Optional[float] = None) -> float:
+    if isinstance(node, ast.Expression):
+        return _safe_eval_ast(node.body, x_val)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+        return float(node.value)
+    if isinstance(node, ast.Name) and node.id == "x" and x_val is not None:
+        return float(x_val)
+    if isinstance(node, ast.UnaryOp) and type(node.op) in _SAFE_UNARYOPS:
+        return _SAFE_UNARYOPS[type(node.op)](_safe_eval_ast(node.operand, x_val))
+    if isinstance(node, ast.BinOp):
+        left = _safe_eval_ast(node.left, x_val)
+        right = _safe_eval_ast(node.right, x_val)
+        if isinstance(node.op, ast.Pow):
+            if abs(right) > 6 or abs(left) > 1e6:
+                raise ValueError("Exponent or base too large")
+            return left ** right
+        if type(node.op) in _SAFE_BINOPS:
+            return _SAFE_BINOPS[type(node.op)](left, right)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "sqrt" and len(node.args) == 1:
+        val = _safe_eval_ast(node.args[0], x_val)
+        if val < 0:
+            raise ValueError("Negative sqrt")
+        return math.sqrt(val)
+    raise ValueError("Unsupported math syntax")
+
+
+def _normalize_math_expr(expr: str) -> str:
+    s = expr.replace("^", "**").replace("×", "*").replace("÷", "/").replace("−", "-")
+    s = re.sub(r"(\d)\s*([xX\(])", r"\1*\2", s)
+    s = re.sub(r"([xX\)])\s*(\()", r"\1*\2", s)
+    s = re.sub(r"\)\s*(\d|[xX])", r")*\1", s)
+    return s.replace("X", "x")
+
+
+def _fmt_num(val: float) -> str:
+    if abs(val - round(val)) < 1e-8:
+        return str(int(round(val)))
+    return f"{val:.4f}".rstrip("0").rstrip(".")
+
+
+def solve_math_query(q_text: str) -> Optional[tuple[str, str, Optional[dict]]]:
+    """Safe AST solver for arithmetic, percentages, linear equations, and quadratic equations."""
+    raw = (q_text or "").strip()
+    if not raw or len(raw) > 180:
+        return None
+
+    # 1) Percentage query: "15% of 200"
+    pct_match = re.search(r"(\d+(?:\.\d+)?)\s*%\s*of\s*(\d+(?:\.\d+)?)", raw, flags=re.I)
+    if pct_match:
+        pct = float(pct_match.group(1))
+        whole = float(pct_match.group(2))
+        ans = (pct / 100.0) * whole
+        ans_s = _fmt_num(ans)
+        en = (
+            f"### Percentage Solution\n"
+            f"- **Question:** `{_fmt_num(pct)}% of {_fmt_num(whole)}`\n"
+            f"- **Step 1:** Convert percentage to fraction: `{_fmt_num(pct)} / 100 = {_fmt_num(pct / 100.0)}`\n"
+            f"- **Step 2:** Multiply by `{_fmt_num(whole)}`: `({_fmt_num(pct)} / 100) × {_fmt_num(whole)} =` **`{ans_s}`**"
+        )
+        kn = f"**ಶೇಕಡಾವಾರು ಉತ್ತರ:** `{_fmt_num(pct)}%` ರಷ್ಟು `{_fmt_num(whole)}` = **`{ans_s}`**"
+        return en, kn, None
+
+    # Strip natural-language lead-in phrases
+    cleaned = re.sub(
+        r"^(please|can you|solve|calculate|compute|evaluate|simplify|find(?: the value of)?|what is|how much is)\s+",
+        "",
+        raw,
+        flags=re.I,
+    ).strip(" ?.")
+    cleaned = re.sub(r"^value of\s+", "", cleaned, flags=re.I).strip(" ?.")
+
+    # 2) Linear or Quadratic equation in variable x (e.g. "2x + 5 = 15", "x^2 - 7x + 12 = 0")
+    if "=" in cleaned and re.search(r"[xX]", cleaned):
+        parts = cleaned.split("=")
+        if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+            try:
+                lhs_node = ast.parse(_normalize_math_expr(parts[0].strip()), mode="eval")
+                rhs_node = ast.parse(_normalize_math_expr(parts[1].strip()), mode="eval")
+
+                def f(xv: float) -> float:
+                    return _safe_eval_ast(lhs_node, xv) - _safe_eval_ast(rhs_node, xv)
+
+                c = f(0.0)
+                f1 = f(1.0)
+                fm1 = f(-1.0)
+                a = (f1 + fm1 - 2.0 * c) / 2.0
+                b = (f1 - fm1) / 2.0
+                # Confirm expression is linear or quadratic (degree <= 2)
+                if abs(f(2.0) - (4.0 * a + 2.0 * b + c)) < 1e-6:
+                    if abs(a) < 1e-9 and abs(b) > 1e-9:
+                        root = -c / b
+                        r_s = _fmt_num(root)
+                        en = (
+                            f"### Step-by-Step Linear Equation Solution\n"
+                            f"- **Given Equation:** `{cleaned}`\n"
+                            f"- **Standard Form:** `{_fmt_num(b)}x + ({_fmt_num(c)}) = 0`\n"
+                            f"- **Isolate `x`:** `{_fmt_num(b)}x = {_fmt_num(-c)}`  →  `x = {_fmt_num(-c)} / {_fmt_num(b)}`\n"
+                            f"- **Final Answer:** **`x = {r_s}`**"
+                        )
+                        kn = f"**ಸಮೀಕರಣದ ಉತ್ತರ:** `{cleaned}` → **`x = {r_s}`**"
+                        diag = {
+                            "kind": "flowchart",
+                            "title": f"Solving {cleaned[:32]}",
+                            "nodes": [
+                                {"step": "1. Given Equation", "detail": cleaned},
+                                {"step": "2. Standard Form", "detail": f"{_fmt_num(b)}x = {_fmt_num(-c)}"},
+                                {"step": "3. Solution", "detail": f"x = {r_s}"},
+                            ],
+                        }
+                        return en, kn, diag
+                    if abs(a) >= 1e-9:
+                        disc = b * b - 4.0 * a * c
+                        en_lines = [
+                            "### Step-by-Step Quadratic Equation Solution",
+                            f"- **Given Equation:** `{cleaned}`",
+                            f"- **Coefficients:** `a = {_fmt_num(a)}`, `b = {_fmt_num(b)}`, `c = {_fmt_num(c)}`",
+                            f"- **Discriminant (`D = b² - 4ac`):** `({_fmt_num(b)})² - 4({_fmt_num(a)})({_fmt_num(c)}) =` **`{_fmt_num(disc)}`**",
+                        ]
+                        if disc >= 0:
+                            r1 = (-b + math.sqrt(disc)) / (2.0 * a)
+                            r2 = (-b - math.sqrt(disc)) / (2.0 * a)
+                            r1_s, r2_s = _fmt_num(r1), _fmt_num(r2)
+                            if abs(r1 - r2) < 1e-8:
+                                en_lines.append(f"- **Equal Real Root:** **`x = {r1_s}`**")
+                                kn = f"**ವರ್ಗ ಸಮೀಕರಣದ ಉತ್ತರ:** `{cleaned}` → **`x = {r1_s}`**"
+                            else:
+                                en_lines.append(f"- **Quadratic Formula (`x = (-b ± √D) / 2a`):** **`x = {r1_s}`** or **`x = {r2_s}`**")
+                                kn = f"**ವರ್ಗ ಸಮೀಕರಣದ ಮೂಲಗಳು:** `{cleaned}` → **`x = {r1_s}, {r2_s}`**"
+                            diag = {
+                                "kind": "flowchart",
+                                "title": f"Quadratic Roots: {cleaned[:30]}",
+                                "nodes": [
+                                    {"step": "1. Coefficients", "detail": f"a={_fmt_num(a)}, b={_fmt_num(b)}, c={_fmt_num(c)}"},
+                                    {"step": "2. Discriminant (b²-4ac)", "detail": f"D = {_fmt_num(disc)}"},
+                                    {"step": "3. Real Roots", "detail": f"x = {r1_s}" if abs(r1 - r2) < 1e-8 else f"x = {r1_s}, {r2_s}"},
+                                ],
+                            }
+                            return "\n".join(en_lines), kn, diag
+                        real_p = -b / (2.0 * a)
+                        imag_p = math.sqrt(-disc) / abs(2.0 * a)
+                        en_lines.append(f"- **Complex Roots (`D < 0`):** **`x = {_fmt_num(real_p)} ± {_fmt_num(imag_p)}i`**")
+                        kn = f"**ಸಂಕೀರ್ಣ ಮೂಲಗಳು:** **`x = {_fmt_num(real_p)} ± {_fmt_num(imag_p)}i`**"
+                        return "\n".join(en_lines), kn, None
+            except Exception:
+                pass
+
+    # 3) Pure arithmetic expression (require at least one operator so dates/words aren't misparsed)
+    if re.fullmatch(r"[\d\s\+\-\*/\^\(\)\.×÷−sqrt]+", cleaned, flags=re.I) and any(op in cleaned for op in ("+", "*", "/", "^", "×", "÷", "sqrt", "(", " - ")):
+        try:
+            norm = _normalize_math_expr(cleaned)
+            tree = ast.parse(norm, mode="eval")
+            val = _safe_eval_ast(tree, None)
+            ans_s = _fmt_num(val)
+            en = (
+                f"### Math Calculation\n"
+                f"- **Expression:** `{cleaned}`\n"
+                f"- **Answer:** **`{ans_s}`**"
+            )
+            kn = f"**ಗಣಿತದ ಉತ್ತರ:** `{cleaned}` = **`{ans_s}`**"
+            return en, kn, None
+        except Exception:
+            pass
     return None
+
+
+def lookup_wikipedia_answer(q_text: str) -> Optional[tuple[str, str, Optional[dict]]]:
+    """
+    Answer open-ended general knowledge, science, history, geography, and conceptual questions
+    using live Wikipedia Search + Summary REST API when no LLM key is configured.
+    """
+    raw = (q_text or "").strip()
+    if len(raw) < 3:
+        return None
+    ql = raw.lower().strip(" ?!.,")
+    if ql in {"hi", "hello", "hey", "hii", "ok", "okay", "thanks", "thank you", "bye", "good morning", "good evening", "good afternoon"}:
+        return None
+
+    topic = re.sub(
+        r"^(please\s+|can you\s+|could you\s+)?"
+        r"(tell me about|explain|what is(?: a| an| the)?|what are|who is|who was|where is|when did|define|"
+        r"give me(?: information| details| notes)?(?: on| about)?|write(?: a)?(?: short)?(?: note| essay)?(?: on| about)?|"
+        r"draw(?: a)?(?: neat)? diagram(?: of| for)?|generate(?: a)? diagram(?: of| for)?)\s+",
+        "",
+        raw,
+        flags=re.I,
+    ).strip(" ?!.,:")
+    topic = re.sub(r"\s+", " ", topic).strip()
+    if len(topic) < 2:
+        topic = raw.strip(" ?!.,:")
+
+    headers = {"User-Agent": "AKTPPortalBot/1.0 (contact@aktuition.edu)"}
+    try:
+        search_resp = httpx.get(
+            "https://en.wikipedia.org/w/api.php",
+            params={"action": "query", "list": "search", "srsearch": topic, "srlimit": 3, "format": "json", "utf8": "1"},
+            headers=headers,
+            timeout=4.5,
+        )
+        if search_resp.status_code != 200:
+            return None
+        hits = ((search_resp.json().get("query") or {}).get("search")) or []
+        if not hits:
+            return None
+        chosen = hits[0]
+        if "disambiguation" in (chosen.get("snippet") or "").lower() and len(hits) > 1:
+            chosen = hits[1]
+        title = chosen.get("title") or topic
+
+        sum_resp = httpx.get(
+            f"https://en.wikipedia.org/api/rest_v1/page/summary/{quote(title, safe='')}",
+            headers=headers,
+            timeout=4.5,
+        )
+        if sum_resp.status_code != 200:
+            return None
+        sdata = sum_resp.json()
+        extract = (sdata.get("extract") or "").strip()
+        if not extract:
+            return None
+        desc = (sdata.get("description") or "").strip()
+        # Split first 3 clean sentences into ChatGPT-style key points
+        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", extract) if s.strip()]
+        lead = sentences[0] if sentences else extract[:280]
+        bullets = sentences[1:4]
+
+        en_lines = [f"### {title}"]
+        if desc:
+            en_lines.append(f"*{desc.capitalize()}*\n")
+        en_lines.append(lead)
+        if bullets:
+            en_lines.append("\n**Key Takeaways:**")
+            for b in bullets:
+                en_lines.append(f"- {b}")
+        en_lines.append(f"\n*(Verified Knowledge Summary — ask follow-up questions anytime or connect an OpenAI/Gemini API key in Admin Settings for conversational tutoring.)*")
+
+        kn = (
+            f"### {title}\n"
+            f"- **ಸಂಕ್ಷಿಪ್ತ ಮಾಹಿತಿ:** {lead}\n"
+            "*(ಹೆಚ್ಚಿನ ವಿವರ ಅಥವಾ ಪ್ರಶ್ನೆಗಳಿದ್ದರೆ ಇಲ್ಲಿಯೇ ಕೇಳಿ.)*"
+        )
+        diag = infer_diagram_for_topic(q_text)
+        if not diag and (any(w in ql for w in ("diagram", "chart", "flowchart", "cycle", "process", "explain", "how")) or bullets):
+            nodes = [{"step": "1. Overview", "detail": (desc or title)[:58]}]
+            for idx, b in enumerate(bullets[:3], start=2):
+                nodes.append({"step": f"{idx}. Key Fact", "detail": b[:78] + ("..." if len(b) > 78 else "")})
+            if len(nodes) < 3:
+                nodes.append({"step": f"{len(nodes) + 1}. Key Takeaway", "detail": lead[:78] + ("..." if len(lead) > 78 else "")})
+            if len(nodes) < 3:
+                nodes.append({"step": "3. Exam Check", "detail": "Revise key definitions & draw neat labeled points"})
+            diag = {"kind": "flowchart", "title": f"{title[:44]} — Concept Map", "nodes": nodes}
+        return "\n".join(en_lines), kn, diag
+    except Exception:
+        return None

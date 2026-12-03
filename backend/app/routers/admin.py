@@ -2647,6 +2647,8 @@ def get_settings(db: Session = Depends(get_db)):
         "has_telegram_bot_token": bool(getattr(s, "telegram_bot_token", None)),
         "auto_notify_group_on_events": bool(getattr(s, "auto_notify_group_on_events", True)),
         "has_gemini_api_key": bool(getattr(s, "gemini_api_key", None)),
+        "has_openai_api_key": bool(getattr(s, "openai_api_key", None)),
+        "openai_model": getattr(s, "openai_model", None) or "gpt-4o-mini",
         "notification_templates": s.notification_templates,
     }
 
@@ -2656,12 +2658,35 @@ def update_settings(payload: SettingsUpdate, request: Request, current_user: Use
     s = get_or_create_settings(db)
     data = payload.model_dump(exclude_unset=True)
     for k, v in data.items():
-        if k in ("msg91_auth_key", "whatsapp_access_token", "telegram_bot_token", "gemini_api_key") and (v is None or v == ""):
+        if k in ("msg91_auth_key", "whatsapp_access_token", "telegram_bot_token", "gemini_api_key", "openai_api_key") and (v is None or v == ""):
             continue
         setattr(s, k, v)
     log_audit(db, current_user.id, "UPDATE_SETTINGS", "institution_settings", str(s.id), {"keys": list(data.keys())}, request)
     db.commit()
     return {"message": "Settings updated successfully."}
+
+
+@router.post("/settings/test-ai")
+def test_ai_provider_connection(
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from app.services.ai_subject_engine import call_live_llm
+
+    s = get_or_create_settings(db)
+    txt, mode = call_live_llm(
+        s,
+        sys_prompt="Reply concisely in one sentence.",
+        history=[],
+        user_prompt="Say: AKTP ChatGPT / AI Help Bot is LIVE and ready!",
+    )
+    if txt:
+        return {"ok": True, "mode": mode, "reply": txt}
+    return {
+        "ok": False,
+        "mode": "ZERO_KEY_BUILT_IN",
+        "reply": "No OpenAI / ChatGPT or Gemini key active yet — Built-in Math Solver + Wikipedia Knowledge + Diagrams mode is active.",
+    }
 
 
 @router.post("/settings/signature")

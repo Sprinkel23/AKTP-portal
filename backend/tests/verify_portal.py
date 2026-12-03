@@ -1518,6 +1518,23 @@ def run_verification():
         login(client, cs_uname, reset_share.json()["password"], "student")
         assert client.delete(f"/api/admin/students/{cs_id}?hard_delete=true", headers=auth_header(admin_auth["access_token"])).status_code == 200
 
+        # 21. Real ChatGPT-like Math Solver & Admin Test-AI Endpoint
+        test_ai = client.post("/api/admin/settings/test-ai", headers=auth_header(admin_auth["access_token"]))
+        assert test_ai.status_code == 200 and "mode" in test_ai.json(), test_ai.text
+        assert client.post("/api/admin/settings/test-ai", headers=auth_header(teacher_auth["access_token"])).status_code == 403
+
+        math_lin = client.post("/api/public/ai-assistant", json={"message": "Solve 2x + 5 = 15", "language": "en"})
+        assert math_lin.status_code == 200 and math_lin.json().get("mode") == "AKTP_MATH_SOLVER" and "x = 5" in math_lin.json()["reply"], math_lin.text
+
+        math_calc = client.post("/api/public/ai-assistant", json={"message": "Calculate 25 * 14 + 10", "language": "en"})
+        assert math_calc.status_code == 200 and "360" in math_calc.json()["reply"], math_calc.text
+
+        math_quad = client.post("/api/public/ai-assistant", json={"message": "Solve x^2 - 7x + 12 = 0", "language": "en"})
+        assert math_quad.status_code == 200 and "3" in math_quad.json()["reply"] and "4" in math_quad.json()["reply"], math_quad.text
+
+        math_pct = client.post("/api/public/ai-assistant", json={"message": "What is 15% of 200?", "language": "en"})
+        assert math_pct.status_code == 200 and "30" in math_pct.json()["reply"], math_pct.text
+
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")
 
 
