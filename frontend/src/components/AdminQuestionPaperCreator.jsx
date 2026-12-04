@@ -191,7 +191,8 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
       notify("Enter at least 1 question, convert text, generate with AI, or upload a Question Paper PDF.", "error");
       return;
     }
-    const computedTotal = validQs.reduce((acc, q) => acc + (Number(q.marks) || 0), 0);
+    const effectiveQs = creationMode === "pdf" && qpForm.uploaded_pdf_data ? [] : validQs;
+    const computedTotal = effectiveQs.reduce((acc, q) => acc + (Number(q.marks) || 0), 0);
     const subjLabel = subjects.find((s) => String(s.id) === String(qpForm.subject_id))?.name || "Subject";
     const cleanTitle = (qpForm.title || "").trim() || `${subjLabel} Question Paper`;
 
@@ -204,10 +205,11 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
         subject_id: Number(qpForm.subject_id),
         examination_id: qpForm.examination_id ? Number(qpForm.examination_id) : null,
         duration_minutes: Number(qpForm.duration_minutes) || 60,
-        total_marks: computedTotal > 0 ? computedTotal : Number(qpForm.total_marks),
+        total_marks: computedTotal > 0 ? computedTotal : Math.max(1, Number(qpForm.total_marks) || 50),
         watermark_text: (qpForm.watermark_text || "").trim() || "AK • EXAM",
         qpds_unlock_at: qpForm.qpds_unlock_at ? new Date(qpForm.qpds_unlock_at).toISOString() : null,
-        questions: validQs.map((q, i) => ({
+        source_mode: qpForm.uploaded_pdf_data && creationMode === "pdf" ? "PDF_UPLOAD" : qpForm.source_mode || "MANUAL",
+        questions: effectiveQs.map((q, i) => ({
           ...q,
           question_text: q.question_text.trim(),
           marks: Math.max(0.5, Number(q.marks) || 1),
@@ -229,6 +231,31 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
       notify(
         `Created & Approved AKQP-${res.data.id} (${res.data.title})! Staff PIN: ${res.data.staff_download_pin} | Ready to Send to Staff, Group, or Partner Colleges!`
       );
+      setQpForm((prev) => ({
+        ...prev,
+        title: "",
+        source_mode: "MANUAL",
+        uploaded_pdf_name: null,
+        uploaded_pdf_data: null,
+        questions: [
+          {
+            question_type: "MCQ",
+            question_text: "",
+            marks: 2,
+            correct_answer: "A",
+            explanation: "",
+            diagram_spec: null,
+            match_pairs: [{ left: "", right: "" }],
+            options: [
+              { option_label: "A", option_text: "", is_correct: true },
+              { option_label: "B", option_text: "", is_correct: false },
+              { option_label: "C", option_text: "", is_correct: false },
+              { option_label: "D", option_text: "", is_correct: false },
+            ],
+          },
+        ],
+      }));
+      setCreationMode("manual");
       setOpen(false);
       if (onCreated) await onCreated(res.data);
     } catch (err) {
@@ -464,7 +491,8 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
           </div>
           )}
 
-          {/* Question List Builder */}
+          {/* Question List Builder (hidden during pure PDF upload) */}
+          {creationMode !== "pdf" && (
           <div className="space-y-3">
             {qpForm.questions.map((q, qIdx) => (
               <div key={qIdx} className="p-3.5 rounded-xl bg-slate-50 border space-y-2.5">
@@ -616,8 +644,10 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
               </div>
             ))}
           </div>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-3">
+            {creationMode !== "pdf" ? (
             <button
               type="button"
               onClick={() =>
@@ -647,6 +677,9 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
             >
               <Plus className="w-4 h-4" /> Add Question
             </button>
+            ) : (
+              <span className="text-[11px] font-semibold text-amber-800">PDF Upload Mode active — exact uploaded PDF will be stored &amp; served.</span>
+            )}
             <button
               type="submit"
               disabled={savingQp}

@@ -151,6 +151,9 @@ def partner_preview_question_paper(
         "total_marks": float(qp.total_marks),
         "instructions": qp.instructions or "",
         "evaluation_scheme": qp.evaluation_scheme or "",
+        "source_mode": getattr(qp, "source_mode", "MANUAL") or "MANUAL",
+        "uploaded_pdf_name": getattr(qp, "uploaded_pdf_name", None),
+        "has_uploaded_pdf": bool(getattr(qp, "uploaded_pdf_data", None)),
         "sent_at_label": _fmt_ist(disp.sent_at),
         "downloaded_at_label": _fmt_ist(disp.downloaded_at),
         "questions": [

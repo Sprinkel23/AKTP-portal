@@ -17,9 +17,12 @@ def decode_uploaded_pdf_data(raw_data: Optional[str]) -> Optional[bytes]:
         raw_bytes = base64.b64decode(txt, validate=False)
     except Exception:
         return None
-    if len(raw_bytes) < 4 or not raw_bytes.startswith(b"%PDF"):
+    if len(raw_bytes) < 4:
         return None
-    return raw_bytes
+    pdf_idx = raw_bytes.find(b"%PDF")
+    if pdf_idx == -1 or pdf_idx > 1024:
+        return None
+    return raw_bytes[pdf_idx:]
 
 
 def resolve_question_paper_pdf_bytes(

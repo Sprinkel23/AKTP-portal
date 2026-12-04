@@ -1629,6 +1629,29 @@ def run_verification():
         staff_dl = client.get(f"/api/staff/question-papers/{up_qp_id}/pdf?pin={up_staff_pin}", headers=auth_header(staff_auth["access_token"]))
         assert staff_dl.status_code == 200 and staff_dl.content == sample_pdf_bytes
 
+        # Admin direct PDF upload with UTF-8 BOM + pure PDF mode (questions=[]) returns exact uploaded PDF
+        bom_pdf = b"%PDF-1.5\n%AK-ADMIN-UPLOAD\n%%EOF\n"
+        bom_b64 = "data:application/pdf;base64," + _b64.b64encode(b"\xef\xbb\xbf" + bom_pdf).decode("ascii")
+        adm_up = client.post(
+            "/api/admin/question-papers",
+            headers=auth_header(admin_auth["access_token"]),
+            json={
+                "title": "Admin Direct Uploaded PDF",
+                "class_id": class10["id"],
+                "subject_id": math_subj["id"],
+                "duration_minutes": 60,
+                "total_marks": 50,
+                "source_mode": "PDF_UPLOAD",
+                "uploaded_pdf_name": "admin_exact.pdf",
+                "uploaded_pdf_data": bom_b64,
+                "questions": [],
+            },
+        )
+        assert adm_up.status_code == 200, adm_up.text
+        adm_up_id = adm_up.json()["id"]
+        adm_dl = client.get(f"/api/admin/question-papers/{adm_up_id}/pdf", headers=auth_header(admin_auth["access_token"]))
+        assert adm_dl.status_code == 200 and adm_dl.content == bom_pdf, adm_dl.content[:40]
+
         # 21C. Parent Enquiry Form -> Direct WhatsApp URL + Admin Portal Inbox & Batch Credentials PDF -> Teacher Chat Share
         enq_res = client.post(
             "/api/public/contact",

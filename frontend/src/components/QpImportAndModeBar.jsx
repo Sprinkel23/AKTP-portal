@@ -42,8 +42,9 @@ export default function QpImportAndModeBar({
         uploaded_pdf_name: file.name,
         uploaded_pdf_data: String(reader.result || ""),
         is_online_test: false,
+        questions: [],
       }));
-      notify(`Attached PDF "${file.name}". Select Class & Subject, then Save & ${isTeacher ? "Send to Admin for Verification" : "Approve for Download Site"}!`);
+      notify(`Attached PDF "${file.name}". Select Class & Subject, then click Save below!`);
     };
     reader.readAsDataURL(file);
   };
@@ -157,14 +158,25 @@ export default function QpImportAndModeBar({
             <input
               type="file"
               accept="application/pdf,.pdf"
-              onChange={(e) => handlePdfPick(e.target.files?.[0])}
+              onChange={(e) => {
+                const picked = e.target.files?.[0];
+                e.target.value = "";
+                handlePdfPick(picked);
+              }}
               className="hidden"
             />
           </label>
           {qpForm.uploaded_pdf_data && (
-            <div className="flex items-center gap-2 text-emerald-800 bg-emerald-100 border border-emerald-300 rounded-lg px-3 py-2 font-bold">
-              <CheckCircle2 className="w-4 h-4 shrink-0" />
-              PDF ready ({qpForm.uploaded_pdf_name}). Fill Title, Class, Subject & Total Marks above and click the Save button below!
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 text-emerald-800 bg-emerald-100 border border-emerald-300 rounded-lg px-3 py-2 font-bold">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                PDF attached ({qpForm.uploaded_pdf_name}). Preview below, pick Class &amp; Subject above, and click Save!
+              </div>
+              <iframe
+                title="Uploaded PDF Preview"
+                src={qpForm.uploaded_pdf_data}
+                className="w-full h-72 rounded-xl border border-amber-300 bg-white"
+              />
             </div>
           )}
         </div>

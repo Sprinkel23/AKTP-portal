@@ -1668,6 +1668,16 @@ export default function AdminPortal() {
                           {p.qpds_is_expired ? "EXPIRED (AUTO-HIDDEN)" : `AUTO-HIDES: ${p.qpds_expires_at_label}`}
                         </span>
                       )}
+                      {p.has_uploaded_pdf && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
+                          Uploaded PDF{p.uploaded_pdf_name ? `: ${p.uploaded_pdf_name}` : ""}
+                        </span>
+                      )}
+                      {p.source_mode === "TEXT_IMPORT" && (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 border border-indigo-200">
+                          Text → AK Template
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-semibold">
@@ -1725,10 +1735,16 @@ export default function AdminPortal() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <button
                       type="button"
-                      onClick={() => setPreviewQp(p)}
+                      onClick={() => {
+                        if (p.has_uploaded_pdf && (!p.questions || p.questions.length === 0)) {
+                          openAuthorizedPdf(`/api/admin/question-papers/${p.id}/pdf`, p.uploaded_pdf_name || `AK_UPLOADED_QP_${p.id}.pdf`);
+                        } else {
+                          setPreviewQp(p);
+                        }
+                      }}
                       className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-navy-900 hover:bg-royal-700 text-white text-xs font-bold"
                     >
-                      <Eye className="w-4 h-4" /> Preview Standard Text
+                      <Eye className="w-4 h-4" /> {p.has_uploaded_pdf && (!p.questions || p.questions.length === 0) ? "Preview Uploaded PDF" : "Preview Standard Text"}
                     </button>
                     <button
                       type="button"

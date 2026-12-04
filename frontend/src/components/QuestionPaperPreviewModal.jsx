@@ -135,6 +135,27 @@ export default function QuestionPaperPreviewModal({ paper, onClose, onDownloadPd
               </tr>
             </thead>
             <tbody>
+              {(paper.questions || []).length === 0 && paper.has_uploaded_pdf && (
+                <tr>
+                  <td colSpan={4} className="border border-slate-800 p-6 text-center space-y-3 bg-amber-50/60">
+                    <div className="font-sans font-bold text-sm text-[#081B4B]">
+                      This is an Uploaded Question Paper PDF ({paper.uploaded_pdf_name || `AKQP-${paper.id}.pdf`}).
+                    </div>
+                    <p className="font-sans text-xs text-slate-600">
+                      Click the button below to view or download the exact uploaded PDF document.
+                    </p>
+                    {onDownloadPdf && (
+                      <button
+                        type="button"
+                        onClick={onDownloadPdf}
+                        className="font-sans inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow"
+                      >
+                        <Download className="w-4 h-4" /> Open / Download Uploaded PDF
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              )}
               {(paper.questions || []).map((q, idx) => {
                 const showSec = q.question_type !== lastType;
                 lastType = q.question_type;

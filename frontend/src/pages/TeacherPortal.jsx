@@ -1775,7 +1775,8 @@ export default function TeacherPortal() {
                 notify(msg, "error");
                 return;
               }
-              const computedTotal = validQuestions.reduce((acc, q) => acc + (Number(q.marks) || 0), 0);
+              const effectiveQs = qpCreationMode === "pdf" && (qpForm.uploaded_pdf_data || editingExistingPdf) ? [] : validQuestions;
+              const computedTotal = effectiveQs.reduce((acc, q) => acc + (Number(q.marks) || 0), 0);
               const subjLabel = allSubjects.find((s) => String(s.id) === String(qpForm.subject_id))?.name || "Subject";
               const cleanTitle = (qpForm.title || "").trim() || `${subjLabel} Question Paper`;
 
@@ -1788,10 +1789,11 @@ export default function TeacherPortal() {
                   subject_id: Number(qpForm.subject_id),
                   examination_id: qpForm.examination_id ? Number(qpForm.examination_id) : null,
                   duration_minutes: Number(qpForm.duration_minutes) || 60,
-                  total_marks: computedTotal > 0 ? computedTotal : Number(qpForm.total_marks),
+                  total_marks: computedTotal > 0 ? computedTotal : Math.max(1, Number(qpForm.total_marks) || 50),
                   watermark_text: (qpForm.watermark_text || "").trim() || "AK • EXAM",
                   qpds_unlock_at: qpForm.qpds_unlock_at ? new Date(qpForm.qpds_unlock_at).toISOString() : null,
-                  questions: validQuestions.map((q, i) => ({
+                  source_mode: qpForm.uploaded_pdf_data && qpCreationMode === "pdf" ? "PDF_UPLOAD" : qpForm.source_mode || "MANUAL",
+                  questions: effectiveQs.map((q, i) => ({
                     ...q,
                     question_text: q.question_text.trim(),
                     marks: Math.max(0.5, Number(q.marks) || 1),
@@ -2047,6 +2049,7 @@ export default function TeacherPortal() {
             </div>
             )}
 
+            {qpCreationMode !== "pdf" && (
             <div className="space-y-4">
               {qpForm.questions.map((q, qIdx) => (
                 <div key={qIdx} className="p-4 rounded-xl bg-slate-50 border space-y-3">
@@ -2255,6 +2258,7 @@ export default function TeacherPortal() {
                 </div>
               ))}
             </div>
+            )}
 
             {qpSaveMsg.text && (
               <div
@@ -2269,6 +2273,7 @@ export default function TeacherPortal() {
             )}
 
             <div className="flex flex-wrap gap-3 justify-between">
+              {qpCreationMode !== "pdf" ? (
               <button
                 type="button"
                 onClick={() =>
@@ -2296,6 +2301,9 @@ export default function TeacherPortal() {
               >
                 <Plus className="w-4 h-4" /> Add Question
               </button>
+              ) : (
+                <span className="text-xs font-semibold text-amber-800">PDF Upload Mode active — exact uploaded PDF is preserved.</span>
+              )}
               <button
                 type="submit"
                 disabled={savingQp}
