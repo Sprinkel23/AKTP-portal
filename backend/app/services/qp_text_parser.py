@@ -180,14 +180,22 @@ def parse_question_paper_text(
         })
         current = None
 
-    sec_re = re.compile(r"^(?:section|part|roman|group)\s*[-:.]?\s*[a-zivx0-9]+.*$", flags=re.I)
-    roman_sec_re = re.compile(r"^(?:[IVX]+)\.\s+(.*)$")
+    sec_re = re.compile(
+        r"^(?:section|part|roman|group)\s*[-:.]?\s*[a-zivx0-9]+.*$"
+        r"|^(?:choose\s+the\s+correct|multiple\s+choice|fill\s+in\s+the\s+blanks?|match\s+the\s+following|"
+        r"(?:one|1|two|2|three|3|four|4|five|5|six|6|short|long|very\s+short)\s*[-\s]*(?:mark|marks|answer).*)$",
+        flags=re.I,
+    )
+    roman_sec_re = re.compile(r"^(?:[IVX]+)\s*[\.\):]\s+(.*)$")
     q_start_re = re.compile(r"^(?:Q(?:uestion)?\s*\.?\s*)?(\d{1,3})\s*[\.\):\-]\s+(.+)$", flags=re.I)
     opt_line_re = re.compile(r"^\(?([A-Da-d])[\)\.\:]\s+(.+)$")
     inline_opts_re = re.compile(r"(?:^|\s)\(?([A-Da-d])[\)\.\:]\s+(.+?)(?=(?:\s+\(?[A-Da-d][\)\.\:]\s)|$)")
     ans_line_re = re.compile(r"^(?:ans(?:wer)?|key|correct\s*answer)\s*[:\-]\s*(.+)$", flags=re.I)
-    marks_tag_re = re.compile(r"[\(\[]\s*(\d+(?:\.\d+)?)\s*(?:m|mark|marks)\s*[\)\]]|\b(\d+(?:\.\d+)?)\s*(?:marks?|M)\s*$", flags=re.I)
-    pair_re = re.compile(r"^(?:\d+[\.\)]\s*|[a-zA-Z][\.\)]\s*)?(.+?)\s*(?:->|—|--| - | : )\s*(.+)$")
+    marks_tag_re = re.compile(
+        r"[\(\[]\s*(\d+(?:\.\d+)?)\s*(?:m|mark|marks)?\s*[\)\]]\s*$|[-–—]?\s*\b(\d+(?:\.\d+)?)\s*(?:marks?|M)\s*$",
+        flags=re.I,
+    )
+    pair_re = re.compile(r"^(?:\d+[\.\)]\s*|[a-zA-Z][\.\)]\s*)?(.+?)\s*(?:->|—|--| - | : |=)\s*(.+)$")
 
     for raw_ln in lines:
         ln = raw_ln.strip()
@@ -220,8 +228,27 @@ def parse_question_paper_text(
                 section_default_marks = 4.0
             else:
                 section_hint = ""
-                m_sec = re.search(r"(\d+)\s*(?:m|mark|marks)", low_sec)
-                section_default_marks = float(m_sec.group(1)) if m_sec else None
+                mul_m = re.search(r"(\d+)\s*[x×\*]\s*(\d+(?:\.\d+)?)\s*=\s*(\d+(?:\.\d+)?)", low_sec)
+                if mul_m:
+                    cnt_n = int(mul_m.group(1))
+                    per_m = float(mul_m.group(2))
+                    section_default_marks = per_m if cnt_n > 1 else max(float(mul_m.group(3)), per_m)
+                else:
+                    m_sec = re.search(r"(\d+)\s*(?:m|mark|marks)", low_sec)
+                    if m_sec:
+                        section_default_marks = float(m_sec.group(1))
+                    elif "one mark" in low_sec:
+                        section_default_marks = 1.0
+                    elif "two mark" in low_sec:
+                        section_default_marks = 2.0
+                    elif "three mark" in low_sec:
+                        section_default_marks = 3.0
+                    elif "four mark" in low_sec:
+                        section_default_marks = 4.0
+                    elif "five mark" in low_sec:
+                        section_default_marks = 5.0
+                    else:
+                        section_default_marks = None
             continue
 
         # Answer key line
@@ -348,6 +375,20 @@ def parse_question_paper_text(
                         {"option_label": "D", "option_text": "", "is_correct": False},
                     ],
                 })
+
+    # Align all parsed questions into canonical AK Tuition PDF Template Section order
+    ak_section_order = {
+        "MCQ": 1,
+        "FILL_IN_BLANK": 2,
+        "MATCH_FOLLOWING": 3,
+        "ONE_MARK": 4,
+        "TWO_MARK": 5,
+        "THREE_MARK": 6,
+        "FOUR_MARK": 7,
+        "FIVE_MARK": 8,
+        "SIX_PLUS_MARK": 9,
+    }
+    items.sort(key=lambda q: ak_section_order.get(q["question_type"], 99))
 
     total_marks = round(sum(float(it["marks"]) for it in items), 2) if items else 0.0
     final_title = extracted_title or (f"{subject_name or class_name or 'AK Tuition'} Question Paper").strip()

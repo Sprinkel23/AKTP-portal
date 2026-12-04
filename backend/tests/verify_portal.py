@@ -1560,11 +1560,13 @@ def run_verification():
         # 21B. 3/4-Mode QP: Paste Raw Text -> Auto AK Template, PDF Upload -> Teacher Update -> Admin Verify -> Staff & Partner Download Site
         raw_text_sample = (
             "Title: Class 10 Physics Revision\n"
-            "Section A - MCQ\n"
-            "1. Which law relates V, I and R? A) Boyle's B) Ohm's C) Newton's D) Snell's\n"
-            "Ans: B\n"
+            "Section D - Long\n"
+            "3. Explain Photosynthesis with chemical equation. (5 Marks)\n"
+            "Section B - Fill\n"
             "2. The SI unit of resistance is ____. (1M)\n"
-            "3. Explain Photosynthesis with chemical equation. (5 Marks)"
+            "Section A - MCQ (2 x 1 = 2)\n"
+            "1. Which law relates V, I and R? A) Boyle's B) Ohm's C) Newton's D) Snell's\n"
+            "Ans: B"
         )
         parsed_res = client.post(
             "/api/teacher/question-papers/parse-text",

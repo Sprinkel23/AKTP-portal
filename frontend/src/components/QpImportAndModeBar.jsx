@@ -172,16 +172,59 @@ export default function QpImportAndModeBar({
 
       {creationMode === "text" && (
         <div className="p-4 rounded-xl bg-indigo-50/70 border-2 border-indigo-200 space-y-3 text-xs">
-          <div>
-            <h4 className="font-extrabold text-navy-900 text-sm flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-indigo-700" /> Paste Question Paper in Text Format → Auto-Create on Official AK Tuition Template
-            </h4>
-            <p className="text-[11px] text-slate-700 mt-0.5">
-              Paste your questions below (sections, numbered `1.` / `Q1.`, MCQs `A) ... B) ...`, `Ans: B`, fill-in blanks `____`, `(2 Marks)` / `[5M]`). The system automatically converts it into the structured AK Tuition template &amp; branded PDF!
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h4 className="font-extrabold text-navy-900 text-sm flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-indigo-700" /> Paste Question Paper in Text Format → Auto-Create on Official AK Tuition Template
+              </h4>
+              <p className="text-[11px] text-slate-700 mt-0.5">
+                The AK Tuition PDF Template organizes questions neatly into: <strong>Section A (MCQ) → Section B (Fill in the Blanks) → Section C (Match the Following) → 1M / 2M / 3M / 4M / 5M+</strong>. Paste your paper in this clean format below or load the ready sample!
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setRawQpText(
+                  "Title: Class 10 Science Model Question Paper\n" +
+                    "Instructions: All questions are compulsory. Draw neat labeled diagrams wherever necessary.\n\n" +
+                    "Section A - Multiple Choice Questions (2 x 1 = 2)\n" +
+                    "1. Which gas is released during photosynthesis? A) Nitrogen B) Oxygen C) Carbon dioxide D) Hydrogen\n" +
+                    "Ans: B\n" +
+                    "2. Which component opposes the flow of electric current? A) Voltmeter B) Resistor C) Battery D) Switch\n" +
+                    "Ans: B\n\n" +
+                    "Section B - Fill in the Blanks (2 x 1 = 2)\n" +
+                    "3. The powerhouse of the cell is ____.\n" +
+                    "Ans: Mitochondria\n" +
+                    "4. The SI unit of electric current is ____.\n" +
+                    "Ans: Ampere\n\n" +
+                    "Section C - Match the Following (4 Marks)\n" +
+                    "5. Match the following organs with their functions: (4M)\n" +
+                    "Heart -> Pumps blood\n" +
+                    "Lungs -> Breathing\n" +
+                    "Kidney -> Excretion\n" +
+                    "Brain -> Control center\n\n" +
+                    "Section D - Short & Long Answer Questions\n" +
+                    "6. Define electric circuit. (1M)\n" +
+                    "7. State Ohm's Law and write its formula V = IR. (2 Marks)\n" +
+                    "8. Explain Photosynthesis in green plants with balanced equation and diagram. (5 Marks)"
+                )
+              }
+              className="px-3 py-1.5 rounded-lg bg-white hover:bg-indigo-100 border border-indigo-300 text-indigo-800 font-extrabold shrink-0"
+            >
+              Load AK Tuition Sample Text
+            </button>
+          </div>
+          <div className="bg-white rounded-xl border border-indigo-200 p-3 text-[11px] text-slate-700 space-y-1">
+            <div className="font-bold text-navy-900">Exact Format Rules for Best AK Tuition PDF Output:</div>
+            <ul className="list-disc pl-4 space-y-0.5">
+              <li>Number every question as <code className="font-mono bg-slate-100 px-1 rounded">1. ...</code> or <code className="font-mono bg-slate-100 px-1 rounded">Q1. ...</code> with marks at end like <code className="font-mono bg-slate-100 px-1 rounded">(1M)</code>, <code className="font-mono bg-slate-100 px-1 rounded">(2 Marks)</code>, or <code className="font-mono bg-slate-100 px-1 rounded">[5M]</code>.</li>
+              <li><strong>MCQs:</strong> Put <code className="font-mono bg-slate-100 px-1 rounded">A) ... B) ... C) ... D) ...</code> and optional <code className="font-mono bg-slate-100 px-1 rounded">Ans: B</code> on next line.</li>
+              <li><strong>Fill in Blanks:</strong> Include <code className="font-mono bg-slate-100 px-1 rounded">____</code> inside the question line.</li>
+              <li><strong>Match the Following:</strong> Write <code className="font-mono bg-slate-100 px-1 rounded">Left -&gt; Right</code> pairs line by line under the match question.</li>
+            </ul>
           </div>
           <textarea
-            rows={7}
+            rows={9}
             value={rawQpText}
             onChange={(e) => setRawQpText(e.target.value)}
             placeholder={`Example:\nTitle: Class 10 Science Unit Test\nSection A - MCQ (1 Mark each)\n1. Which gas is released during photosynthesis? A) Nitrogen B) Oxygen C) Carbon dioxide D) Hydrogen\nAns: B\n2. The SI unit of electric current is ____. (1M)\nSection B - Short & Long Questions\n3. State Ohm's Law and write its formula. (2 Marks)\n4. Explain the structure of a plant cell with diagram. (5 Marks)`}
