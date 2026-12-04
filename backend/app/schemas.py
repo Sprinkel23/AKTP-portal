@@ -262,7 +262,19 @@ class QuestionPaperCreate(BaseModel):
     quiz_link_enabled: bool = True
     qpds_auto_send: bool = True
     qpds_unlock_at: Optional[datetime] = None
-    questions: List[QuestionInput]
+    source_mode: str = "MANUAL"
+    uploaded_pdf_name: Optional[str] = None
+    uploaded_pdf_data: Optional[str] = None
+    questions: List[QuestionInput] = []
+
+
+class QuestionPaperParseTextRequest(BaseModel):
+    raw_text: str = Field(..., min_length=5)
+    class_id: Optional[int] = None
+    subject_id: Optional[int] = None
+    title: Optional[str] = None
+    duration_minutes: int = 60
+    watermark_text: Optional[str] = None
 
 
 class ManualSchemeItem(BaseModel):

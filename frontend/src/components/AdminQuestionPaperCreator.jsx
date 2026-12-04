@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Plus, Sparkles, Trash2 } from "lucide-react";
 import api from "../api/client";
 import QuestionDiagram from "./QuestionDiagram";
+import QpImportAndModeBar from "./QpImportAndModeBar";
 
 const QUESTION_TYPES = [
   { value: "MCQ", label: "Multiple Choice Question (MCQ)" },
@@ -25,6 +26,7 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
   const [aiGenerating, setAiGenerating] = useState(false);
   const [aiGenMode, setAiGenMode] = useState("");
   const [savingQp, setSavingQp] = useState(false);
+  const [creationMode, setCreationMode] = useState("manual");
   const [qpBlueprint, setQpBlueprint] = useState({
     mcq_count: 2,
     fill_blank_count: 2,
@@ -54,6 +56,9 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
     quiz_link_enabled: true,
     qpds_auto_send: true,
     qpds_unlock_at: "",
+    source_mode: "MANUAL",
+    uploaded_pdf_name: null,
+    uploaded_pdf_data: null,
     questions: [
       {
         question_type: "MCQ",
@@ -145,6 +150,9 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
         instructions: res.data.instructions || prev.instructions,
         evaluation_scheme: res.data.evaluation_scheme || prev.evaluation_scheme,
         watermark_text: res.data.watermark_text || prev.watermark_text,
+        source_mode: "AUTO",
+        uploaded_pdf_name: null,
+        uploaded_pdf_data: null,
         questions: (res.data.questions || []).map((q) => ({
           question_type: q.question_type || "TWO_MARK",
           question_text: q.question_text || "",
@@ -163,7 +171,8 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
               ],
         })),
       }));
-      notify(`Admin generated ${(res.data.questions || []).length} questions (${res.data.mode}). Review and click Save & Auto-Approve!`);
+      notify(`Admin generated ${(res.data.questions || []).length} questions (${res.data.mode}). Review below and click Save & Auto-Approve!`);
+      setCreationMode("manual");
     } catch (err) {
       notify(err.response?.data?.detail || "AI generation failed.", "error");
     } finally {
@@ -178,8 +187,8 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
       return;
     }
     const validQs = qpForm.questions.filter((q) => (q.question_text || "").trim().length > 0);
-    if (!validQs.length) {
-      notify("Enter question text or click Generate High-Level / Diagram Paper first.", "error");
+    if (!validQs.length && !qpForm.uploaded_pdf_data) {
+      notify("Enter at least 1 question, convert text, generate with AI, or upload a Question Paper PDF.", "error");
       return;
     }
     const computedTotal = validQs.reduce((acc, q) => acc + (Number(q.marks) || 0), 0);
@@ -250,7 +259,7 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
       </div>
 
       {open && (
-        <form onSubmit={handleCreateSubmit} className="p-5 space-y-4">
+        <form noValidate onSubmit={handleCreateSubmit} className="p-5 space-y-4">
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
             <input
               placeholder="Paper Title (optional — auto fills)"
@@ -360,7 +369,18 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
             </div>
           </div>
 
+          {/* 4-Mode Selector + PDF Upload + Text-to-AK-Template */}
+          <QpImportAndModeBar
+            creationMode={creationMode}
+            setCreationMode={setCreationMode}
+            qpForm={qpForm}
+            setQpForm={setQpForm}
+            parseEndpoint="/api/admin/question-papers/parse-text"
+            notify={notify}
+          />
+
           {/* Gemini AI + Chat Prompt + 1st/2nd Std Visual Diagram Generator */}
+          {creationMode === "auto" && (
           <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-bold text-navy-900 text-sm">Gemini AI &amp; Chat Question Paper Generator</span>
@@ -442,6 +462,7 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
               {aiGenerating ? "Generating with Gemini..." : `Generate Standard Paper (${blueprintTotalMarks} Marks)`}
             </button>
           </div>
+          )}
 
           {/* Question List Builder */}
           <div className="space-y-3">
@@ -631,7 +652,11 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
               disabled={savingQp}
               className="px-6 py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-extrabold shadow"
             >
-              {savingQp ? "Creating & Approving..." : "Create, Approve & Generate PIN / Quiz Link"}
+              {savingQp
+                ? "Creating & Approving..."
+                : qpForm.uploaded_pdf_data
+                ? "Upload PDF, Approve & Ready for Download Site"
+                : "Create, Approve & Generate PIN / Quiz Link"}
             </button>
           </div>
         </form>

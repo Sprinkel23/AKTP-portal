@@ -50,6 +50,7 @@ from app.schemas import (
     ManualSchemeUpdateRequest,
     MarksBulkEntry,
     QuestionPaperCreate,
+    QuestionPaperParseTextRequest,
     RevaluationReviewRequest,
     StudentCertificateCreateRequest,
     TeacherAiQuestionPaperRequest,
@@ -84,6 +85,7 @@ from app.services.notifications import (
     send_notification,
 )
 from app.services.pdf_generator import generate_answer_scheme_pdf, generate_branded_table_pdf, generate_fee_receipt_pdf, generate_overall_result_sheet_pdf, generate_question_paper_pdf, generate_salary_slip_pdf, generate_valuation_front_page_pdf, result_division
+from app.services.qp_text_parser import decode_uploaded_pdf_data, parse_question_paper_text, resolve_question_paper_pdf_bytes
 
 router = APIRouter(
     prefix="/api/teacher",
@@ -1714,7 +1716,11 @@ def list_question_papers(current_user: User = Depends(require_roles(["teacher"])
             "duration_minutes": qp.duration_minutes,
             "total_marks": float(qp.total_marks),
             "watermark_text": qp.watermark_text,
+            "instructions": qp.instructions or "",
             "evaluation_scheme": qp.evaluation_scheme or "",
+            "source_mode": getattr(qp, "source_mode", "MANUAL") or "MANUAL",
+            "uploaded_pdf_name": getattr(qp, "uploaded_pdf_name", None),
+            "has_uploaded_pdf": bool(getattr(qp, "uploaded_pdf_data", None)),
             "question_count": len(qp.questions),
             "is_online_test": qp.is_online_test,
             "is_published": qp.is_published,
@@ -1738,7 +1744,9 @@ def list_question_papers(current_user: User = Depends(require_roles(["teacher"])
                     "marks": float(q.marks),
                     "correct_answer": q.correct_answer or "",
                     "explanation": q.explanation or "",
+                    "match_pairs": q.match_pairs or [],
                     "diagram_spec": q.diagram_spec,
+                    "options": [{"option_label": o.option_label, "option_text": o.option_text, "is_correct": o.is_correct} for o in q.options],
                 }
                 for q in qp.questions
             ],
@@ -1748,6 +1756,36 @@ def list_question_papers(current_user: User = Depends(require_roles(["teacher"])
         }
         for qp in papers
     ]
+
+
+@router.post("/question-papers/parse-text")
+def parse_question_paper_text_draft(
+    payload: QuestionPaperParseTextRequest,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    _ = _get_teacher(current_user, db)
+    return _parse_qp_text_impl(payload, db)
+
+
+def _parse_qp_text_impl(payload: QuestionPaperParseTextRequest, db: Session) -> dict:
+    cls_name = ""
+    subj_name = ""
+    if payload.class_id:
+        cls = db.query(SchoolClass).filter(SchoolClass.id == payload.class_id).first()
+        if cls:
+            cls_name = cls.name
+    if payload.subject_id:
+        subj = db.query(Subject).filter(Subject.id == payload.subject_id).first()
+        if subj:
+            subj_name = subj.name
+    return parse_question_paper_text(
+        payload.raw_text,
+        class_name=cls_name,
+        subject_name=subj_name,
+        title=payload.title,
+        watermark_text=payload.watermark_text,
+    )
 
 
 @router.post("/question-papers/ai-generate")
@@ -1928,67 +1966,8 @@ def _generate_ai_qp_draft_impl(payload: TeacherAiQuestionPaperRequest, db: Sessi
     }
 
 
-def _create_question_paper_impl(
-    payload: QuestionPaperCreate,
-    request: Request,
-    current_user: User,
-    db: Session,
-    *,
-    teacher_id: Optional[int],
-    creator_label: str,
-    auto_approve_admin: bool = False,
-) -> dict:
-    if not payload.questions:
-        raise HTTPException(status_code=400, detail="Add at least one question.")
-
-    sum_marks = sum(q.marks for q in payload.questions)
-    if abs(sum_marks - payload.total_marks) > 0.01:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Sum of question marks ({sum_marks}) must match configured total marks ({payload.total_marks}).",
-        )
-
-    cls = db.query(SchoolClass).filter(SchoolClass.id == payload.class_id).first()
-    if not cls:
-        raise HTTPException(status_code=404, detail="Selected class not found.")
-    subj = db.query(Subject).filter(Subject.id == payload.subject_id).first()
-    if not subj:
-        raise HTTPException(status_code=404, detail="Selected subject not found.")
-
-    share_code = f"AKQZ-{secrets.token_hex(3).upper()}"
-    staff_pin = "".join(secrets.choice("0123456789") for _ in range(6)) if auto_approve_admin else None
-    now_utc = datetime.utcnow()
-    qpds_sent = now_utc if (payload.qpds_auto_send or auto_approve_admin) else None
-    unlock_naive = _to_naive_utc(payload.qpds_unlock_at)
-    qp = QuestionPaper(
-        title=payload.title.strip() or f"{subj.name} Question Paper",
-        class_id=payload.class_id,
-        subject_id=payload.subject_id,
-        examination_id=payload.examination_id,
-        teacher_id=teacher_id,
-        created_by_user_id=current_user.id,
-        duration_minutes=payload.duration_minutes,
-        total_marks=payload.total_marks,
-        evaluation_scheme=payload.evaluation_scheme,
-        instructions=payload.instructions,
-        watermark_text=(payload.watermark_text or "").strip() or "AK • EXAM",
-        is_online_test=payload.is_online_test,
-        is_published=payload.is_published,
-        auto_evaluate_mcq=payload.auto_evaluate_mcq,
-        allow_result_view=payload.allow_result_view,
-        share_code=share_code,
-        quiz_link_enabled=payload.quiz_link_enabled,
-        admin_approved=auto_approve_admin,
-        approved_by_user_id=current_user.id if auto_approve_admin else None,
-        approved_at=now_utc if auto_approve_admin else None,
-        staff_download_pin=staff_pin,
-        qpds_sent_at=qpds_sent,
-        qpds_unlock_at=unlock_naive,
-    )
-    db.add(qp)
-    db.flush()
-
-    for idx, q_in in enumerate(payload.questions, start=1):
+def _save_questions_for_paper(db: Session, qp: QuestionPaper, questions_in: list) -> None:
+    for idx, q_in in enumerate(questions_in, start=1):
         qt = q_in.question_type.strip().upper()
         if qt not in SUPPORTED_QUESTION_TYPES:
             raise HTTPException(status_code=400, detail=f"Unsupported question type: {qt}")
@@ -2012,6 +1991,88 @@ def _create_question_paper_impl(
                 option_text=opt.option_text.strip(),
                 is_correct=opt.is_correct,
             ))
+
+
+def _normalize_source_mode(raw_mode: Optional[str], has_pdf: bool) -> str:
+    mode = (raw_mode or "").strip().upper()
+    if has_pdf:
+        return "PDF_UPLOAD"
+    if mode in {"MANUAL", "AUTO", "PDF_UPLOAD", "TEXT_IMPORT"}:
+        return mode
+    return "MANUAL"
+
+
+def _create_question_paper_impl(
+    payload: QuestionPaperCreate,
+    request: Request,
+    current_user: User,
+    db: Session,
+    *,
+    teacher_id: Optional[int],
+    creator_label: str,
+    auto_approve_admin: bool = False,
+) -> dict:
+    has_valid_pdf = bool(decode_uploaded_pdf_data(payload.uploaded_pdf_data))
+    if (payload.uploaded_pdf_data or "").strip() and not has_valid_pdf:
+        raise HTTPException(status_code=400, detail="Uploaded file must be a valid PDF document (%PDF).")
+
+    if not payload.questions and not has_valid_pdf:
+        raise HTTPException(status_code=400, detail="Add at least one question or upload a Question Paper PDF.")
+
+    if payload.questions:
+        sum_marks = sum(q.marks for q in payload.questions)
+        if abs(sum_marks - payload.total_marks) > 0.01:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Sum of question marks ({sum_marks}) must match configured total marks ({payload.total_marks}).",
+            )
+
+    cls = db.query(SchoolClass).filter(SchoolClass.id == payload.class_id).first()
+    if not cls:
+        raise HTTPException(status_code=404, detail="Selected class not found.")
+    subj = db.query(Subject).filter(Subject.id == payload.subject_id).first()
+    if not subj:
+        raise HTTPException(status_code=404, detail="Selected subject not found.")
+
+    share_code = f"AKQZ-{secrets.token_hex(3).upper()}"
+    staff_pin = "".join(secrets.choice("0123456789") for _ in range(6)) if auto_approve_admin else None
+    now_utc = datetime.utcnow()
+    qpds_sent = now_utc if (payload.qpds_auto_send or auto_approve_admin) else None
+    unlock_naive = _to_naive_utc(payload.qpds_unlock_at)
+    src_mode = _normalize_source_mode(payload.source_mode, has_valid_pdf)
+    clean_pdf_data = (payload.uploaded_pdf_data or "").strip() or None
+    qp = QuestionPaper(
+        title=payload.title.strip() or f"{subj.name} Question Paper",
+        class_id=payload.class_id,
+        subject_id=payload.subject_id,
+        examination_id=payload.examination_id,
+        teacher_id=teacher_id,
+        created_by_user_id=current_user.id,
+        duration_minutes=payload.duration_minutes,
+        total_marks=payload.total_marks,
+        evaluation_scheme=payload.evaluation_scheme,
+        instructions=payload.instructions,
+        watermark_text=(payload.watermark_text or "").strip() or "AK • EXAM",
+        is_online_test=False if (has_valid_pdf and not payload.questions) else payload.is_online_test,
+        is_published=payload.is_published,
+        auto_evaluate_mcq=payload.auto_evaluate_mcq,
+        allow_result_view=payload.allow_result_view,
+        share_code=share_code,
+        quiz_link_enabled=payload.quiz_link_enabled,
+        admin_approved=auto_approve_admin,
+        approved_by_user_id=current_user.id if auto_approve_admin else None,
+        approved_at=now_utc if auto_approve_admin else None,
+        staff_download_pin=staff_pin,
+        qpds_sent_at=qpds_sent,
+        qpds_unlock_at=unlock_naive,
+        source_mode=src_mode,
+        uploaded_pdf_name=(payload.uploaded_pdf_name or "").strip()[:255] or ("uploaded_paper.pdf" if clean_pdf_data else None),
+        uploaded_pdf_data=clean_pdf_data,
+    )
+    db.add(qp)
+    db.flush()
+
+    _save_questions_for_paper(db, qp, payload.questions or [])
 
     if qp.qpds_sent_at or qp.is_published:
         dispatch_group_workflow_event(
@@ -2085,6 +2146,112 @@ def create_question_paper(
         creator_label=t.teacher_name,
         auto_approve_admin=False,
     )
+
+
+def _update_question_paper_impl(
+    qp: QuestionPaper,
+    payload: QuestionPaperCreate,
+    request: Request,
+    current_user: User,
+    db: Session,
+    *,
+    is_admin_edit: bool = False,
+) -> dict:
+    existing_pdf = bool(getattr(qp, "uploaded_pdf_data", None))
+    new_pdf_raw = (payload.uploaded_pdf_data or "").strip()
+    has_new_pdf = bool(decode_uploaded_pdf_data(new_pdf_raw))
+    if new_pdf_raw and not has_new_pdf:
+        raise HTTPException(status_code=400, detail="Uploaded file must be a valid PDF document (%PDF).")
+
+    effective_pdf = has_new_pdf or (existing_pdf and not payload.questions)
+    if not payload.questions and not effective_pdf:
+        raise HTTPException(status_code=400, detail="Add at least one question or upload a Question Paper PDF.")
+
+    if payload.questions:
+        sum_marks = sum(q.marks for q in payload.questions)
+        if abs(sum_marks - payload.total_marks) > 0.01:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Sum of question marks ({sum_marks}) must match configured total marks ({payload.total_marks}).",
+            )
+
+    cls = db.query(SchoolClass).filter(SchoolClass.id == payload.class_id).first()
+    if not cls:
+        raise HTTPException(status_code=404, detail="Selected class not found.")
+    subj = db.query(Subject).filter(Subject.id == payload.subject_id).first()
+    if not subj:
+        raise HTTPException(status_code=404, detail="Selected subject not found.")
+
+    qp.title = payload.title.strip() or f"{subj.name} Question Paper"
+    qp.class_id = payload.class_id
+    qp.subject_id = payload.subject_id
+    qp.examination_id = payload.examination_id
+    qp.duration_minutes = payload.duration_minutes
+    qp.total_marks = payload.total_marks
+    qp.evaluation_scheme = payload.evaluation_scheme
+    qp.instructions = payload.instructions
+    qp.watermark_text = (payload.watermark_text or "").strip() or "AK • EXAM"
+    qp.is_online_test = payload.is_online_test
+    qp.is_published = payload.is_published
+    qp.auto_evaluate_mcq = payload.auto_evaluate_mcq
+    qp.allow_result_view = payload.allow_result_view
+    qp.quiz_link_enabled = payload.quiz_link_enabled
+    qp.qpds_unlock_at = _to_naive_utc(payload.qpds_unlock_at)
+    if has_new_pdf:
+        qp.uploaded_pdf_data = new_pdf_raw
+        qp.uploaded_pdf_name = (payload.uploaded_pdf_name or "").strip()[:255] or "uploaded_paper.pdf"
+        qp.source_mode = "PDF_UPLOAD"
+    elif payload.questions:
+        qp.source_mode = _normalize_source_mode(payload.source_mode, False)
+        if not payload.uploaded_pdf_data:
+            qp.uploaded_pdf_data = None
+            qp.uploaded_pdf_name = None
+
+    now_utc = datetime.utcnow()
+    if payload.qpds_auto_send and not qp.qpds_sent_at:
+        qp.qpds_sent_at = now_utc
+    if not is_admin_edit:
+        # Teacher edited paper -> requires fresh Admin verification before Staff/College download
+        qp.admin_approved = False
+        qp.approved_at = None
+        qp.approved_by_user_id = None
+
+    # Replace questions cleanly if new structured questions were provided (or cleared cleanly)
+    q_ids = [r[0] for r in db.query(Question.id).filter(Question.question_paper_id == qp.id).all()]
+    if q_ids:
+        db.query(StudentAnswer).filter(StudentAnswer.question_id.in_(q_ids)).update({"selected_option_id": None}, synchronize_session=False)
+        db.query(QuestionOption).filter(QuestionOption.question_id.in_(q_ids)).delete(synchronize_session=False)
+        db.query(Question).filter(Question.id.in_(q_ids)).delete(synchronize_session=False)
+    if payload.questions:
+        _save_questions_for_paper(db, qp, payload.questions)
+
+    log_audit(db, current_user.id, "UPDATE_QUESTION_PAPER", "question_paper", str(qp.id), {"title": qp.title, "source_mode": qp.source_mode}, request)
+    db.commit()
+    db.refresh(qp)
+    return {
+        "id": qp.id,
+        "title": qp.title,
+        "source_mode": qp.source_mode,
+        "has_uploaded_pdf": bool(qp.uploaded_pdf_data),
+        "share_code": qp.share_code,
+        "quiz_url": f"https://aktp-backend-production.up.railway.app/quiz/{qp.share_code}" if qp.share_code else None,
+        "message": f"Question paper AKQP-{qp.id} updated successfully!" + (" Sent/queued for Admin verification." if not is_admin_edit else ""),
+    }
+
+
+@router.put("/question-papers/{paper_id}")
+def update_question_paper(
+    paper_id: int,
+    payload: QuestionPaperCreate,
+    request: Request,
+    current_user: User = Depends(require_roles(["teacher"])),
+    db: Session = Depends(get_db),
+):
+    t = _get_teacher(current_user, db)
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id, QuestionPaper.teacher_id == t.id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    return _update_question_paper_impl(qp, payload, request, current_user, db, is_admin_edit=False)
 
 
 # ---------------- TEACHER FEE COLLECTION (PENDING ADMIN VERIFICATION) ----------------
@@ -2445,37 +2612,12 @@ def download_question_paper_pdf(
     if not qp:
         raise HTTPException(status_code=404, detail="Question paper not found.")
     settings = get_or_create_settings(db)
-    pdf_bytes = generate_question_paper_pdf(
-        tuition_name=settings.tuition_name,
-        logo_path=settings.logo_path,
-        title=qp.title,
-        class_name=f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
-        subject_name=qp.subject.name if qp.subject else "",
-        duration_minutes=qp.duration_minutes,
-        total_marks=float(qp.total_marks),
-        instructions=qp.instructions or "",
-        evaluation_scheme=qp.evaluation_scheme or "",
-        director_name=settings.director_name,
-        director_designation=settings.director_designation,
-        signature_path=settings.director_signature_path,
-        watermark_text=qp.watermark_text,
-        paper_id=qp.id,
-        submitted_at_str=_fmt_ist(qp.created_at),
-        exam_name=qp.examination.name if qp.examination else qp.title,
+    pdf_bytes = resolve_question_paper_pdf_bytes(
+        qp,
+        settings=settings,
         confidential_mode=False,
+        submitted_at_str=_fmt_ist(qp.created_at),
         downloaded_at_str=_fmt_ist(datetime.utcnow()),
-        subject_code=qp.subject.code if qp.subject else None,
-        questions=[
-            {
-                "question_type": q.question_type,
-                "question_text": q.question_text,
-                "marks": float(q.marks),
-                "match_pairs": q.match_pairs,
-                "diagram_spec": q.diagram_spec,
-                "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
-            }
-            for q in qp.questions
-        ],
     )
     return Response(
         content=pdf_bytes,

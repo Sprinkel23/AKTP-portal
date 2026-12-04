@@ -26,6 +26,7 @@ import PortalLayout from "../components/PortalLayout";
 import RevaluationReviewPanel from "../components/RevaluationReviewPanel";
 import WhatsAppChatBox from "../components/WhatsAppChatBox";
 import QuestionDiagram from "../components/QuestionDiagram";
+import QpImportAndModeBar from "../components/QpImportAndModeBar";
 import api, { downloadAuthorizedFile, openAuthorizedPdf } from "../api/client";
 
 const QUESTION_TYPES = [
@@ -117,6 +118,8 @@ export default function TeacherPortal() {
   const [aiGenMode, setAiGenMode] = useState("");
   const [savingQp, setSavingQp] = useState(false);
   const [qpSaveMsg, setQpSaveMsg] = useState({ type: "", text: "" });
+  const [qpCreationMode, setQpCreationMode] = useState("manual");
+  const [editingQpId, setEditingQpId] = useState(null);
   const [qpBlueprint, setQpBlueprint] = useState({
     mcq_count: 2,
     fill_blank_count: 2,
@@ -145,6 +148,9 @@ export default function TeacherPortal() {
     quiz_link_enabled: true,
     qpds_auto_send: true,
     qpds_unlock_at: "",
+    source_mode: "MANUAL",
+    uploaded_pdf_name: null,
+    uploaded_pdf_data: null,
     questions: [
       {
         question_type: "MCQ",
@@ -395,6 +401,9 @@ export default function TeacherPortal() {
         instructions: res.data.instructions || prev.instructions,
         evaluation_scheme: res.data.evaluation_scheme || prev.evaluation_scheme,
         watermark_text: res.data.watermark_text || prev.watermark_text,
+        source_mode: "AUTO",
+        uploaded_pdf_name: null,
+        uploaded_pdf_data: null,
         questions: (res.data.questions || []).map((q) => ({
           question_type: q.question_type || "TWO_MARK",
           question_text: q.question_text || "",
@@ -414,6 +423,7 @@ export default function TeacherPortal() {
         })),
       }));
       notify(`Generated ${(res.data.questions || []).length} standard questions totaling ${res.data.total_marks} marks (${res.data.mode}). Review and click Save & Publish!`);
+      setQpCreationMode("manual");
       setQpSaveMsg({
         type: "success",
         text: `Generated ${(res.data.questions || []).length} questions (${res.data.total_marks} Marks via ${res.data.mode}). Review below and click Save & Publish!`,
@@ -507,9 +517,13 @@ export default function TeacherPortal() {
     setQpForm((prev) => ({
       ...prev,
       title: prev.title.trim() ? prev.title : `${subjObj?.name || "Subject"} — ${topicLabel} Question Paper`,
+      source_mode: "AUTO",
+      uploaded_pdf_name: null,
+      uploaded_pdf_data: null,
       questions: generated,
     }));
     notify(`Auto-created ${generated.length} balanced questions totaling ${total} marks!`);
+    setQpCreationMode("manual");
   };
 
   const loadAttendanceSheet = async () => {
@@ -1754,8 +1768,9 @@ export default function TeacherPortal() {
                 return;
               }
               const validQuestions = qpForm.questions.filter((q) => (q.question_text || "").trim().length > 0);
-              if (!validQuestions.length) {
-                const msg = "Enter question text for at least 1 question (or click Generate Standard Paper above).";
+              const editingExistingPdf = editingQpId && papers.find((p) => p.id === editingQpId)?.has_uploaded_pdf;
+              if (!validQuestions.length && !qpForm.uploaded_pdf_data && !editingExistingPdf) {
+                const msg = "Enter question text, convert pasted text, generate with AI, or upload a Question Paper PDF.";
                 setQpSaveMsg({ type: "error", text: msg });
                 notify(msg, "error");
                 return;
@@ -1766,7 +1781,7 @@ export default function TeacherPortal() {
 
               setSavingQp(true);
               try {
-                const res = await api.post("/api/teacher/question-papers", {
+                const payload = {
                   ...qpForm,
                   title: cleanTitle,
                   class_id: Number(qpForm.class_id),
@@ -1792,10 +1807,21 @@ export default function TeacherPortal() {
                         }))
                       : [],
                   })),
-                });
-                const okMsg = `Saved & Published AKQP-${res.data.id} (${res.data.title})!${res.data.quiz_url ? ` Direct Quiz Link: ${res.data.quiz_url}` : ""}`;
+                };
+                const res = editingQpId
+                  ? await api.put(`/api/teacher/question-papers/${editingQpId}`, payload)
+                  : await api.post("/api/teacher/question-papers", payload);
+                const okMsg = editingQpId
+                  ? res.data.message || `Updated AKQP-${editingQpId} (${cleanTitle})!`
+                  : `Saved & Published AKQP-${res.data.id} (${res.data.title})!${res.data.quiz_url ? ` Direct Quiz Link: ${res.data.quiz_url}` : ""}`;
                 setQpSaveMsg({ type: "success", text: okMsg });
                 notify(okMsg);
+                setEditingQpId(null);
+                setQpForm((prev) => ({
+                  ...prev,
+                  uploaded_pdf_name: null,
+                  uploaded_pdf_data: null,
+                }));
                 await loadAll();
               } catch (err) {
                 const errMsg = err.response?.data?.detail || "Could not save Question Paper. Please check fields.";
@@ -1808,8 +1834,22 @@ export default function TeacherPortal() {
             className="bg-white rounded-2xl p-5 shadow-sm border space-y-4"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-bold text-navy-900 text-lg">Question Paper & Online Practice Test Builder</h3>
+              <h3 className="font-bold text-navy-900 text-lg">
+                {editingQpId ? `Edit & Update Question Paper (AKQP-${editingQpId})` : "Question Paper & Online Practice Test Builder"}
+              </h3>
               <div className="flex flex-wrap items-center gap-2">
+                {editingQpId && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingQpId(null);
+                      setQpForm((prev) => ({ ...prev, title: "", uploaded_pdf_name: null, uploaded_pdf_data: null, source_mode: "MANUAL" }));
+                    }}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-red-50 border border-red-300 text-red-700 text-xs font-bold"
+                  >
+                    <X className="w-3.5 h-3.5" /> Cancel Edit
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setValuationModal(true)}
@@ -1896,6 +1936,17 @@ export default function TeacherPortal() {
               </div>
             </div>
 
+            <QpImportAndModeBar
+              creationMode={qpCreationMode}
+              setCreationMode={setQpCreationMode}
+              qpForm={qpForm}
+              setQpForm={setQpForm}
+              parseEndpoint="/api/teacher/question-papers/parse-text"
+              notify={notify}
+              isTeacher
+            />
+
+            {qpCreationMode === "auto" && (
             <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-3 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-bold text-navy-900 text-sm">Automatic Gemini AI Question Paper Generator (or Edit Manually Below)</div>
@@ -1994,6 +2045,7 @@ export default function TeacherPortal() {
                 </button>
               </div>
             </div>
+            )}
 
             <div className="space-y-4">
               {qpForm.questions.map((q, qIdx) => (
@@ -2249,7 +2301,13 @@ export default function TeacherPortal() {
                 disabled={savingQp}
                 className="px-6 py-2.5 rounded-xl bg-navy-900 hover:bg-royal-600 text-white text-sm font-bold disabled:opacity-60"
               >
-                {savingQp ? "Saving Question Paper..." : "Save & Publish Question Paper"}
+                {savingQp
+                  ? "Saving Question Paper..."
+                  : editingQpId
+                  ? `Update AKQP-${editingQpId} & Send to Admin`
+                  : qpForm.uploaded_pdf_data
+                  ? "Upload PDF to AK Portal & Send to Admin"
+                  : "Save, Add to AK Portal & Send to Admin"}
               </button>
             </div>
           </form>
@@ -2293,6 +2351,16 @@ export default function TeacherPortal() {
                     <span className="text-[11px] font-semibold text-emerald-700">
                       Submitted: {p.submitted_at_label || new Date(p.created_at).toLocaleString()}
                     </span>
+                    {p.has_uploaded_pdf && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
+                        Uploaded PDF{p.uploaded_pdf_name ? `: ${p.uploaded_pdf_name}` : ""}
+                      </span>
+                    )}
+                    {p.source_mode === "TEXT_IMPORT" && (
+                      <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 border border-indigo-200">
+                        Text → AK Template
+                      </span>
+                    )}
                   </div>
                   <h4 className="font-bold text-navy-900 text-sm">{p.title}</h4>
                   <div className="text-xs text-slate-500 mt-0.5">
@@ -2348,6 +2416,58 @@ export default function TeacherPortal() {
                     className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-navy-900 text-white text-xs font-semibold"
                   >
                     <Download className="w-3.5 h-3.5" /> QP PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingQpId(p.id);
+                      setQpForm((prev) => ({
+                        ...prev,
+                        title: p.title || "",
+                        class_id: p.class_id ? String(p.class_id) : "",
+                        subject_id: p.subject_id ? String(p.subject_id) : "",
+                        examination_id: p.examination_id ? String(p.examination_id) : "",
+                        duration_minutes: p.duration_minutes || 60,
+                        total_marks: p.total_marks || 50,
+                        watermark_text: p.watermark_text || "AK • EXAM",
+                        instructions: p.instructions || "Answer all questions neatly.",
+                        evaluation_scheme: p.evaluation_scheme || "Stepwise marking as per AK Tuition rubric.",
+                        is_online_test: Boolean(p.is_online_test),
+                        is_published: Boolean(p.is_published),
+                        allow_result_view: Boolean(p.allow_result_view),
+                        quiz_link_enabled: Boolean(p.quiz_link_enabled),
+                        qpds_auto_send: true,
+                        qpds_unlock_at: "",
+                        source_mode: p.source_mode || "MANUAL",
+                        uploaded_pdf_name: p.uploaded_pdf_name || null,
+                        uploaded_pdf_data: null,
+                        questions: (p.questions || []).length
+                          ? p.questions.map((q) => ({
+                              question_type: q.question_type || "TWO_MARK",
+                              question_text: q.question_text || "",
+                              marks: q.marks || 1,
+                              correct_answer: q.correct_answer || "",
+                              explanation: q.explanation || "",
+                              diagram_spec: q.diagram_spec || null,
+                              match_pairs: (q.match_pairs || []).length ? q.match_pairs : [{ left: "", right: "" }],
+                              options: (q.options || []).length
+                                ? q.options
+                                : [
+                                    { option_label: "A", option_text: "", is_correct: true },
+                                    { option_label: "B", option_text: "", is_correct: false },
+                                    { option_label: "C", option_text: "", is_correct: false },
+                                    { option_label: "D", option_text: "", is_correct: false },
+                                  ],
+                            }))
+                          : prev.questions,
+                      }));
+                      setQpCreationMode(p.has_uploaded_pdf ? "pdf" : "manual");
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                      notify(`Loaded AKQP-${p.id} into editor — modify any question or PDF and click Update!`);
+                    }}
+                    className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold"
+                  >
+                    <FileEdit className="w-3.5 h-3.5" /> Edit / Update
                   </button>
                   <button
                     type="button"

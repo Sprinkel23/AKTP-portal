@@ -354,6 +354,9 @@ class QuestionPaper(Base):
     qpds_expires_at = Column(DateTime, nullable=True)
     share_code = Column(String(32), unique=True, nullable=True, index=True)
     quiz_link_enabled = Column(Boolean, default=True, nullable=False)
+    source_mode = Column(String(24), default="MANUAL", nullable=False)  # MANUAL | AUTO | PDF_UPLOAD | TEXT_IMPORT
+    uploaded_pdf_name = Column(String(255), nullable=True)
+    uploaded_pdf_data = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     school_class = relationship("SchoolClass")

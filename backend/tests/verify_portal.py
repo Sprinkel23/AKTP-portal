@@ -19,6 +19,24 @@ def auth_header(token: str) -> dict:
 
 
 def run_verification():
+    from app.database import SessionLocal
+    from app.models import AcademicYear, Announcement, ClassSubject, Role, SchoolClass, Subject, User
+    from app.seed import seed_database
+
+    _db = SessionLocal()
+    try:
+        if _db.query(Announcement).count() == 0:
+            _db.query(ClassSubject).delete()
+            _db.query(Subject).delete()
+            _db.query(SchoolClass).delete()
+            _db.query(AcademicYear).delete()
+            _db.query(User).delete()
+            _db.query(Role).delete()
+            _db.commit()
+            seed_database(_db)
+    finally:
+        _db.close()
+
     with TestClient(app) as client:
         # 1. Public Homepage & Contact
         pub = client.get("/api/public/home")
@@ -1534,6 +1552,76 @@ def run_verification():
 
         math_pct = client.post("/api/public/ai-assistant", json={"message": "What is 15% of 200?", "language": "en"})
         assert math_pct.status_code == 200 and "30" in math_pct.json()["reply"], math_pct.text
+
+        # 21B. 3/4-Mode QP: Paste Raw Text -> Auto AK Template, PDF Upload -> Teacher Update -> Admin Verify -> Staff & Partner Download Site
+        raw_text_sample = (
+            "Title: Class 10 Physics Revision\n"
+            "Section A - MCQ\n"
+            "1. Which law relates V, I and R? A) Boyle's B) Ohm's C) Newton's D) Snell's\n"
+            "Ans: B\n"
+            "2. The SI unit of resistance is ____. (1M)\n"
+            "3. Explain Photosynthesis with chemical equation. (5 Marks)"
+        )
+        parsed_res = client.post(
+            "/api/teacher/question-papers/parse-text",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={"raw_text": raw_text_sample, "class_id": class10["id"], "subject_id": math_subj["id"]},
+        )
+        assert parsed_res.status_code == 200, parsed_res.text
+        parsed_qs = parsed_res.json()["questions"]
+        assert len(parsed_qs) == 3 and parsed_qs[0]["question_type"] == "MCQ" and parsed_qs[0]["correct_answer"] == "B", parsed_qs
+        assert parsed_qs[1]["question_type"] == "FILL_IN_BLANK" and parsed_qs[2]["question_type"] == "FIVE_MARK", parsed_qs
+        assert client.post("/api/admin/question-papers/parse-text", headers=auth_header(admin_auth["access_token"]), json={"raw_text": raw_text_sample}).status_code == 200
+
+        import base64 as _b64
+        sample_pdf_bytes = b"%PDF-1.4\n1 0 obj<< /Type /Catalog >>endobj\n%%EOF\n"
+        sample_pdf_b64 = "data:application/pdf;base64," + _b64.b64encode(sample_pdf_bytes).decode("ascii")
+        up_qp = client.post(
+            "/api/teacher/question-papers",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "title": "Uploaded Board Model Paper",
+                "class_id": class10["id"],
+                "subject_id": math_subj["id"],
+                "duration_minutes": 90,
+                "total_marks": 50,
+                "source_mode": "PDF_UPLOAD",
+                "uploaded_pdf_name": "board_model.pdf",
+                "uploaded_pdf_data": sample_pdf_b64,
+                "qpds_auto_send": True,
+                "questions": [],
+            },
+        )
+        assert up_qp.status_code == 200, up_qp.text
+        up_qp_id = up_qp.json()["id"]
+
+        upd_qp = client.put(
+            f"/api/teacher/question-papers/{up_qp_id}",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "title": "Uploaded Board Model Paper v2",
+                "class_id": class10["id"],
+                "subject_id": math_subj["id"],
+                "duration_minutes": 90,
+                "total_marks": 50,
+                "source_mode": "PDF_UPLOAD",
+                "uploaded_pdf_name": "board_model_v2.pdf",
+                "uploaded_pdf_data": sample_pdf_b64,
+                "qpds_auto_send": True,
+                "questions": [],
+            },
+        )
+        assert upd_qp.status_code == 200 and upd_qp.json()["has_uploaded_pdf"] is True, upd_qp.text
+
+        apv_up = client.post(
+            f"/api/admin/question-papers/{up_qp_id}/approve",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"send_notifications": False},
+        )
+        assert apv_up.status_code == 200 and apv_up.json()["staff_download_pin"], apv_up.text
+        up_staff_pin = apv_up.json()["staff_download_pin"]
+        staff_dl = client.get(f"/api/staff/question-papers/{up_qp_id}/pdf?pin={up_staff_pin}", headers=auth_header(staff_auth["access_token"]))
+        assert staff_dl.status_code == 200 and staff_dl.content == sample_pdf_bytes
 
         # 22. 1-Click Wipe All Portal Data (preserves Admin & Settings, wipes students/marks/attendance/news)
         assert client.post("/api/admin/records/wipe-all", headers=auth_header(teacher_auth["access_token"]), json={"confirm_phrase": "DELETE EVERYTHING"}).status_code == 403

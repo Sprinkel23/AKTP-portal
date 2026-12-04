@@ -10,6 +10,7 @@ from app.models import PartnerPaperDispatch, QuestionPaper, User
 from app.security import log_audit, require_roles
 from app.services.helpers import get_or_create_settings
 from app.services.pdf_generator import generate_answer_scheme_pdf, generate_question_paper_pdf
+from app.services.qp_text_parser import resolve_question_paper_pdf_bytes
 
 router = APIRouter(
     prefix="/api/partner",
@@ -108,6 +109,9 @@ def partner_list_question_papers(
             "exam_name": qp.examination.name if qp.examination else qp.title,
             "duration_minutes": qp.duration_minutes,
             "total_marks": float(qp.total_marks),
+            "source_mode": getattr(qp, "source_mode", "MANUAL") or "MANUAL",
+            "uploaded_pdf_name": getattr(qp, "uploaded_pdf_name", None),
+            "has_uploaded_pdf": bool(getattr(qp, "uploaded_pdf_data", None)),
             "question_count": len(qp.questions),
             "sent_at": d.sent_at.isoformat() if d.sent_at else None,
             "sent_at_label": _fmt_ist(d.sent_at),
@@ -183,39 +187,14 @@ def partner_download_question_paper_pdf(
     disp.download_count = int(disp.download_count or 0) + 1
     disp.last_downloaded_ip = request.client.host if request and request.client else None
 
-    pdf_bytes = generate_question_paper_pdf(
-        tuition_name=settings.tuition_name,
-        logo_path=settings.logo_path,
-        title=qp.title,
-        class_name=f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
-        subject_name=qp.subject.name if qp.subject else "",
-        duration_minutes=qp.duration_minutes,
-        total_marks=float(qp.total_marks),
-        instructions=qp.instructions or "",
-        evaluation_scheme=qp.evaluation_scheme or "",
-        director_name=settings.director_name,
-        director_designation=settings.director_designation,
-        signature_path=settings.director_signature_path,
-        watermark_text=qp.watermark_text,
-        paper_id=qp.id,
-        submitted_at_str=sent_at_str,
-        exam_name=qp.examination.name if qp.examination else qp.title,
+    pdf_bytes = resolve_question_paper_pdf_bytes(
+        qp,
+        settings=settings,
         confidential_mode=True,
+        submitted_at_str=sent_at_str,
         downloaded_at_str=downloaded_at_str,
-        subject_code=qp.subject.code if qp.subject else None,
         partner_college_name=disp.college_name,
         sent_at_str=sent_at_str,
-        questions=[
-            {
-                "question_type": q.question_type,
-                "question_text": q.question_text,
-                "marks": float(q.marks),
-                "match_pairs": q.match_pairs,
-                "diagram_spec": q.diagram_spec,
-                "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
-            }
-            for q in qp.questions
-        ],
     )
 
     log_audit(

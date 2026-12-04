@@ -53,6 +53,7 @@ from app.services.pdf_generator import (
     generate_question_paper_pdf,
     result_division,
 )
+from app.services.qp_text_parser import resolve_question_paper_pdf_bytes
 
 IST = timezone(timedelta(hours=5, minutes=30))
 
@@ -580,6 +581,9 @@ def staff_list_question_papers(db: Session = Depends(get_db)):
             "duration_minutes": qp.duration_minutes,
             "total_marks": float(qp.total_marks),
             "watermark_text": qp.watermark_text,
+            "source_mode": getattr(qp, "source_mode", "MANUAL") or "MANUAL",
+            "uploaded_pdf_name": getattr(qp, "uploaded_pdf_name", None),
+            "has_uploaded_pdf": bool(getattr(qp, "uploaded_pdf_data", None)),
             "question_count": len(qp.questions),
             "submitted_at": qp.created_at.isoformat(),
             "submitted_at_label": _fmt_ist(qp.created_at),
@@ -711,38 +715,12 @@ def staff_download_confidential_question_paper_pdf(
     settings = get_or_create_settings(db)
     now_utc = datetime.utcnow()
     downloaded_at_str = _fmt_ist(now_utc)
-    exam_name = qp.examination.name if qp.examination else qp.title
-    pdf_bytes = generate_question_paper_pdf(
-        tuition_name=settings.tuition_name,
-        logo_path=settings.logo_path,
-        title=qp.title,
-        class_name=f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
-        subject_name=qp.subject.name if qp.subject else "",
-        duration_minutes=qp.duration_minutes,
-        total_marks=float(qp.total_marks),
-        instructions=qp.instructions or "",
-        evaluation_scheme=qp.evaluation_scheme or "",
-        director_name=settings.director_name,
-        director_designation=settings.director_designation,
-        signature_path=settings.director_signature_path,
-        watermark_text=qp.watermark_text,
-        paper_id=qp.id,
-        submitted_at_str=_fmt_ist(qp.created_at),
-        exam_name=exam_name,
+    pdf_bytes = resolve_question_paper_pdf_bytes(
+        qp,
+        settings=settings,
         confidential_mode=True,
+        submitted_at_str=_fmt_ist(qp.created_at),
         downloaded_at_str=downloaded_at_str,
-        subject_code=qp.subject.code if qp.subject else None,
-        questions=[
-            {
-                "question_type": q.question_type,
-                "question_text": q.question_text,
-                "marks": float(q.marks),
-                "match_pairs": q.match_pairs,
-                "diagram_spec": q.diagram_spec,
-                "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
-            }
-            for q in qp.questions
-        ],
     )
     qp.staff_downloaded_at = now_utc
     qp.staff_downloaded_by = current_user.full_name

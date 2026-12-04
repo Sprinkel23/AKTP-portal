@@ -77,6 +77,7 @@ from app.schemas import (
     QpdsDispatchRequest,
     QuestionPaperAdminApproveRequest,
     QuestionPaperCreate,
+    QuestionPaperParseTextRequest,
     ResultApprovalAction,
     RevaluationReviewRequest,
     SettingsUpdate,
@@ -126,6 +127,7 @@ from app.services.pdf_generator import (
     generate_salary_slip_pdf,
     result_division,
 )
+from app.services.qp_text_parser import resolve_question_paper_pdf_bytes
 
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
 
@@ -2971,13 +2973,19 @@ def admin_list_question_papers(db: Session = Depends(get_db)):
         {
             "id": qp.id,
             "title": qp.title,
+            "class_id": qp.class_id,
             "class_name": f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
+            "subject_id": qp.subject_id,
             "subject_name": qp.subject.name if qp.subject else "",
             "subject_code": qp.subject.code if qp.subject else f"AKQP-{qp.id}",
+            "examination_id": qp.examination_id,
             "exam_name": qp.examination.name if qp.examination else qp.title,
             "teacher_name": teacher_map.get(qp.teacher_id) or "Administrator (Controller)",
             "duration_minutes": qp.duration_minutes,
             "total_marks": float(qp.total_marks),
+            "source_mode": getattr(qp, "source_mode", "MANUAL") or "MANUAL",
+            "uploaded_pdf_name": getattr(qp, "uploaded_pdf_name", None),
+            "has_uploaded_pdf": bool(getattr(qp, "uploaded_pdf_data", None)),
             "question_count": len(qp.questions),
             "instructions": qp.instructions or "",
             "evaluation_scheme": qp.evaluation_scheme or "",
@@ -3033,6 +3041,17 @@ def admin_ai_generate_question_paper_draft(
     return _generate_ai_qp_draft_impl(payload, db)
 
 
+@router.post("/question-papers/parse-text")
+def admin_parse_question_paper_text(
+    payload: QuestionPaperParseTextRequest,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from app.routers.teacher import _parse_qp_text_impl
+
+    return _parse_qp_text_impl(payload, db)
+
+
 @router.post("/question-papers")
 def admin_create_question_paper(
     payload: QuestionPaperCreate,
@@ -3051,6 +3070,22 @@ def admin_create_question_paper(
         creator_label=current_user.full_name or "AK Tuition Administrator",
         auto_approve_admin=True,
     )
+
+
+@router.put("/question-papers/{paper_id}")
+def admin_update_question_paper(
+    paper_id: int,
+    payload: QuestionPaperCreate,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from app.routers.teacher import _update_question_paper_impl
+
+    qp = db.query(QuestionPaper).filter(QuestionPaper.id == paper_id).first()
+    if not qp:
+        raise HTTPException(status_code=404, detail="Question paper not found.")
+    return _update_question_paper_impl(qp, payload, request, current_user, db, is_admin_edit=True)
 
 
 @router.post("/question-papers/{paper_id}/generate-scheme")
@@ -3642,38 +3677,12 @@ def admin_download_confidential_question_paper_pdf(
         raise HTTPException(status_code=404, detail="Question paper not found.")
     settings = get_or_create_settings(db)
     downloaded_at_str = _fmt_ist(datetime.utcnow())
-    exam_name = qp.examination.name if qp.examination else qp.title
-    pdf_bytes = generate_question_paper_pdf(
-        tuition_name=settings.tuition_name,
-        logo_path=settings.logo_path,
-        title=qp.title,
-        class_name=f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
-        subject_name=qp.subject.name if qp.subject else "",
-        duration_minutes=qp.duration_minutes,
-        total_marks=float(qp.total_marks),
-        instructions=qp.instructions or "",
-        evaluation_scheme=qp.evaluation_scheme or "",
-        director_name=settings.director_name,
-        director_designation=settings.director_designation,
-        signature_path=settings.director_signature_path,
-        watermark_text=qp.watermark_text,
-        paper_id=qp.id,
-        submitted_at_str=_fmt_ist(qp.created_at),
-        exam_name=exam_name,
+    pdf_bytes = resolve_question_paper_pdf_bytes(
+        qp,
+        settings=settings,
         confidential_mode=True,
+        submitted_at_str=_fmt_ist(qp.created_at),
         downloaded_at_str=downloaded_at_str,
-        subject_code=qp.subject.code if qp.subject else None,
-        questions=[
-            {
-                "question_type": q.question_type,
-                "question_text": q.question_text,
-                "marks": float(q.marks),
-                "match_pairs": q.match_pairs,
-                "diagram_spec": q.diagram_spec,
-                "options": [{"option_label": o.option_label, "option_text": o.option_text} for o in q.options],
-            }
-            for q in qp.questions
-        ],
     )
     log_audit(db, current_user.id, "ADMIN_DOWNLOAD_CONFIDENTIAL_QP", "question_paper", str(qp.id), {"downloaded_at": downloaded_at_str}, request)
     db.commit()
