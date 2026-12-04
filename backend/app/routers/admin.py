@@ -22,6 +22,7 @@ from app.models import (
     Attendance,
     AuditLog,
     ClassSubject,
+    ContactInquiry,
     Examination,
     ExaminationSubject,
     Fee,
@@ -62,6 +63,7 @@ from app.schemas import (
     ChatMessageCreate,
     ClassCreate,
     ClassSubjectAssign,
+    CredentialsPdfRequest,
     ExaminationCreate,
     ExaminationUpdate,
     FeeUpdate,
@@ -4262,6 +4264,7 @@ def admin_wipe_all_portal_data(
         ("teacher_assignments", TeacherAssignment),
         ("teachers", Teacher),
         ("announcements", Announcement),
+        ("contact_inquiries", ContactInquiry),
         ("otp_codes", OtpCode),
         ("password_reset_tokens", PasswordResetToken),
         ("audit_logs", AuditLog),
@@ -4656,3 +4659,278 @@ def admin_reset_and_share_credentials(
         "whatsapp_url": f"https://wa.me/{digits}?text={quote(share_text)}" if len(digits) >= 10 else None,
         "message": f"Fresh credentials generated for {u.full_name} ({u.username})!",
     }
+
+
+def _build_credentials_pdf_bytes(db: Session, payload: CredentialsPdfRequest) -> tuple[bytes, str, str, int]:
+    """
+    Generate a single printable AK Tuition branded PDF of portal login credentials
+    filtered by scope, class, or Teacher assignment.
+    """
+    settings = get_or_create_settings(db)
+    scope = (payload.scope or "students_parents").strip().lower()
+    allowed_class_ids = None
+    teacher_obj = None
+    if payload.teacher_id:
+        teacher_obj = db.query(Teacher).filter(Teacher.id == payload.teacher_id).first()
+    if payload.class_id:
+        allowed_class_ids = {int(payload.class_id)}
+    elif teacher_obj:
+        assigned = [r[0] for r in db.query(TeacherAssignment.class_id).filter(TeacherAssignment.teacher_id == teacher_obj.id).all()]
+        if assigned:
+            allowed_class_ids = set(assigned)
+
+    include_students = scope in {"all", "students_parents", "students_only"}
+    include_parents = scope in {"all", "students_parents", "parents_only"}
+    include_teachers = scope in {"all", "teachers"}
+    include_staff_partners = scope in {"all", "staff_partners"}
+
+    prefix_map = {"student": "AK", "teacher": "TR", "staff": "ST", "partner": "PR", "parent": "PT"}
+    issued_pwd_by_uid = {}
+    rows = []
+
+    def _resolve_pwd(u: User, role_key: str) -> str:
+        if not payload.reset_passwords:
+            return "(Existing password)"
+        if u.id not in issued_pwd_by_uid:
+            new_p = generate_unique_password(prefix_map.get(role_key, "AK"))
+            u.password_hash = hash_password(new_p)
+            issued_pwd_by_uid[u.id] = new_p
+        return issued_pwd_by_uid[u.id]
+
+    seen_parent_ids = set()
+    st_q = db.query(Student).filter(Student.is_active == True)
+    if allowed_class_ids is not None:
+        st_q = st_q.filter(Student.class_id.in_(allowed_class_ids))
+    matched_students = st_q.order_by(Student.class_id.asc(), Student.student_code.asc()).all()
+
+    if include_students:
+        for st in matched_students:
+            u = st.user
+            if not u:
+                continue
+            cls_lbl = f"{st.school_class.name} ({st.section})" if st.school_class else "-"
+            rows.append([
+                len(rows) + 1,
+                "STUDENT",
+                st.student_code,
+                st.student_name,
+                cls_lbl,
+                u.username,
+                _resolve_pwd(u, "student"),
+                st.student_phone or st.parent_phone or "-",
+            ])
+
+    if include_parents:
+        for st in matched_students:
+            p = st.parent
+            if not p or not p.user or p.id in seen_parent_ids:
+                continue
+            seen_parent_ids.add(p.id)
+            pu = p.user
+            cls_lbl = f"{st.school_class.name} ({st.section})" if st.school_class else "-"
+            rows.append([
+                len(rows) + 1,
+                "PARENT",
+                f"P-{st.student_code}",
+                p.parent_name,
+                cls_lbl,
+                pu.username,
+                _resolve_pwd(pu, "parent"),
+                p.phone or st.parent_phone or "-",
+            ])
+
+    if include_teachers:
+        for t in db.query(Teacher).filter(Teacher.is_active == True).order_by(Teacher.teacher_code.asc()).all():
+            if not t.user:
+                continue
+            rows.append([
+                len(rows) + 1,
+                "TEACHER",
+                t.teacher_code,
+                t.teacher_name,
+                t.specialization or "Faculty",
+                t.user.username,
+                _resolve_pwd(t.user, "teacher"),
+                t.phone or t.user.phone or "-",
+            ])
+
+    if include_staff_partners:
+        for role_name, prefix in (("staff", "STF"), ("partner", "PRT")):
+            r_obj = db.query(Role).filter(Role.name == role_name).first()
+            if not r_obj:
+                continue
+            for u in db.query(User).filter(User.role_id == r_obj.id, User.is_active == True).order_by(User.full_name.asc()).all():
+                rows.append([
+                    len(rows) + 1,
+                    role_name.upper(),
+                    f"{prefix}-{u.id:03d}",
+                    u.full_name,
+                    "Office Staff" if role_name == "staff" else "Partner College",
+                    u.username,
+                    _resolve_pwd(u, role_name),
+                    u.phone or "-",
+                ])
+
+    if not rows:
+        raise HTTPException(status_code=404, detail="No matching accounts found for the selected credential PDF filter.")
+
+    scope_parts = [f"Scope: {scope.replace('_', ' ').title()}"]
+    if payload.class_id:
+        cls_obj = db.query(SchoolClass).filter(SchoolClass.id == payload.class_id).first()
+        if cls_obj:
+            scope_parts.append(f"Class: {cls_obj.name} ({cls_obj.section})")
+    elif teacher_obj:
+        scope_parts.append(f"For Teacher: {teacher_obj.teacher_name} ({teacher_obj.teacher_code})")
+    scope_parts.append(f"Accounts: {len(rows)}")
+    if payload.note:
+        scope_parts.append(payload.note.strip())
+    subtitle = " • ".join(scope_parts)
+
+    pdf_bytes = generate_branded_table_pdf(
+        title="OFFICIAL PORTAL LOGIN CREDENTIALS SHEET",
+        subtitle=subtitle,
+        headers=["#", "Role", "Code", "Full Name", "Class / Dept", "Login ID / Username", "Password", "Phone"],
+        rows=rows,
+        logo_path=settings.logo_path,
+        tuition_name=settings.tuition_name,
+        tagline=settings.tagline,
+        landscape_mode=True,
+        footer_note=f"Confidential Admin Document • Portal: https://aktp-portal.netlify.app | Authorized by {settings.director_name}",
+    )
+    fname_tag = (teacher_obj.teacher_code if teacher_obj else scope).replace(" ", "_")
+    filename = f"AK_Credentials_{fname_tag}_{len(rows)}.pdf"
+    return pdf_bytes, filename, subtitle, len(rows)
+
+
+@router.post("/credentials/pdf")
+def admin_download_batch_credentials_pdf(
+    payload: CredentialsPdfRequest,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    pdf_bytes, filename, subtitle, count = _build_credentials_pdf_bytes(db, payload)
+    log_audit(db, current_user.id, "ADMIN_EXPORT_CREDENTIALS_PDF", "credentials", filename, {"count": count, "scope": payload.scope, "reset_passwords": payload.reset_passwords}, request)
+    db.commit()
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/chats/{teacher_id}/share-credentials-pdf")
+def admin_share_credentials_pdf_in_teacher_chat(
+    teacher_id: int,
+    payload: CredentialsPdfRequest,
+    request: Request,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    from app.routers.teacher import _create_chat_message_impl, _serialize_chat_msg
+
+    t = db.query(Teacher).filter(Teacher.id == teacher_id).first()
+    if not t:
+        raise HTTPException(status_code=404, detail="Teacher not found.")
+    eff_payload = CredentialsPdfRequest(
+        scope=payload.scope or "students_parents",
+        class_id=payload.class_id,
+        teacher_id=payload.teacher_id or teacher_id,
+        reset_passwords=payload.reset_passwords,
+        note=payload.note,
+    )
+    pdf_bytes, filename, subtitle, count = _build_credentials_pdf_bytes(db, eff_payload)
+    data_url = f"data:application/pdf;base64,{base64.b64encode(pdf_bytes).decode('ascii')}"
+    msg_txt = (
+        f"Portal Login Credentials PDF attached for your students/class ({count} accounts). "
+        f"{subtitle}. Click Download on the PDF below."
+    )
+    row = _create_chat_message_impl(
+        db,
+        teacher=t,
+        sender_user=current_user,
+        sender_role="admin",
+        sender_name=current_user.full_name or "AK Tuition Admin",
+        message_text=msg_txt,
+        attachment_name=filename,
+        attachment_mime="application/pdf",
+        attachment_data=data_url,
+    )
+    if t.phone:
+        send_notification(
+            db,
+            recipient_phone=t.phone,
+            channel="WHATSAPP",
+            notification_type="TEACHER_CREDENTIALS_PDF",
+            message=f"AK TUITION Admin shared Login Credentials PDF ({count} accounts) in your Teacher Live Chat: {filename}",
+            dedup_key=f"chat-cred-pdf-{row.id}",
+            recipient_user_id=t.user_id,
+        )
+    log_audit(db, current_user.id, "ADMIN_SHARE_CREDENTIALS_PDF_CHAT", "teacher", str(t.id), {"filename": filename, "count": count}, request)
+    db.commit()
+    db.refresh(row)
+    return {
+        **_serialize_chat_msg(row, viewer_role="admin"),
+        "filename": filename,
+        "account_count": count,
+        "summary": subtitle,
+    }
+
+
+# ---------------- PARENT & PUBLIC ADMISSION ENQUIRIES INBOX ----------------
+
+@router.get("/inquiries")
+def admin_list_contact_inquiries(db: Session = Depends(get_db)):
+    from urllib.parse import quote
+
+    rows = db.query(ContactInquiry).order_by(ContactInquiry.created_at.desc(), ContactInquiry.id.desc()).all()
+    out = []
+    for r in rows:
+        digits = "".join(ch for ch in (r.phone or "") if ch.isdigit())[-10:]
+        reply_txt = f"Hello {r.parent_name}, thank you for contacting AK Tuition (Ref #AKENQ-{r.id}) regarding {r.student_class or 'admission'}."
+        out.append({
+            "id": r.id,
+            "parent_name": r.parent_name,
+            "student_name": r.student_name or "",
+            "phone": r.phone,
+            "email": r.email or "",
+            "student_class": r.student_class or "",
+            "message": r.message,
+            "status": r.status,
+            "created_at": r.created_at.isoformat(),
+            "created_at_label": _fmt_ist(r.created_at),
+            "whatsapp_reply_url": f"https://wa.me/91{digits}?text={quote(reply_txt)}" if len(digits) == 10 else None,
+        })
+    return out
+
+
+@router.patch("/inquiries/{inquiry_id}")
+def admin_update_contact_inquiry_status(
+    inquiry_id: int,
+    payload: dict,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    row = db.query(ContactInquiry).filter(ContactInquiry.id == inquiry_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Enquiry not found.")
+    st = str(payload.get("status") or "CONTACTED").strip().upper()
+    if st not in {"NEW", "CONTACTED", "ADMITTED"}:
+        raise HTTPException(status_code=400, detail="Status must be NEW, CONTACTED, or ADMITTED.")
+    row.status = st
+    db.commit()
+    return {"id": row.id, "status": row.status, "message": f"Enquiry #AKENQ-{row.id} marked {row.status}."}
+
+
+@router.delete("/inquiries/{inquiry_id}")
+def admin_delete_contact_inquiry(
+    inquiry_id: int,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    row = db.query(ContactInquiry).filter(ContactInquiry.id == inquiry_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Enquiry not found.")
+    db.delete(row)
+    db.commit()
+    return {"message": f"Enquiry #AKENQ-{inquiry_id} deleted."}

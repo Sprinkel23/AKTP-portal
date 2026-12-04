@@ -417,10 +417,19 @@ class SettingsUpdate(BaseModel):
 
 class ContactInquiryRequest(BaseModel):
     name: str
+    student_name: Optional[str] = None
     phone: str
     email: Optional[str] = None
     student_class: Optional[str] = None
     message: str
+
+
+class CredentialsPdfRequest(BaseModel):
+    scope: str = "students_parents"  # students_parents | students_only | parents_only | teachers | staff_partners | all
+    class_id: Optional[int] = None
+    teacher_id: Optional[int] = None
+    reset_passwords: bool = True
+    note: Optional[str] = None
 
 
 class TeacherOtpRequest(BaseModel):

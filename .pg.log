@@ -400,3 +400,74 @@
 2026-12-04 10:48:26.106 IST [30916] LOG:  checkpoint starting: shutdown immediate
 2026-12-04 10:48:26.583 IST [30916] LOG:  checkpoint complete: wrote 235 buffers (1.4%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.273 s, sync=0.178 s, total=0.480 s; sync files=203, longest=0.003 s, average=0.001 s; distance=767 kB, estimate=767 kB; lsn=0/5DD6280, redo lsn=0/5DD6280
 2026-12-04 10:48:27.068 IST [25508] LOG:  database system is shut down
+2026-12-04 11:01:42.206 IST [36384] LOG:  starting PostgreSQL 18.6 on x86_64-windows, compiled by msvc-19.44.35228, 64-bit
+2026-12-04 11:01:42.208 IST [36384] LOG:  listening on IPv4 address "127.0.0.1", port 5433
+2026-12-04 11:01:42.431 IST [16748] LOG:  database system was shut down at 2026-12-04 10:48:26 IST
+2026-12-04 11:01:42.456 IST [36384] LOG:  database system is ready to accept connections
+2026-12-04 11:01:51.280 IST [6724] ERROR:  update or delete on table "users" violates foreign key constraint "audit_logs_user_id_fkey" on table "audit_logs"
+2026-12-04 11:01:51.280 IST [6724] DETAIL:  Key (id)=(1) is still referenced from table "audit_logs".
+2026-12-04 11:01:51.280 IST [6724] STATEMENT:  DELETE FROM users
+2026-12-04 11:01:51.967 IST [36384] LOG:  received fast shutdown request
+2026-12-04 11:01:51.971 IST [36384] LOG:  aborting any active transactions
+2026-12-04 11:01:51.988 IST [36384] LOG:  background worker "logical replication launcher" (PID 20168) exited with exit code 1
+2026-12-04 11:01:51.994 IST [23960] LOG:  shutting down
+2026-12-04 11:01:51.997 IST [23960] LOG:  checkpoint starting: shutdown immediate
+2026-12-04 11:01:52.133 IST [23960] LOG:  checkpoint complete: wrote 22 buffers (0.1%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.061 s, sync=0.039 s, total=0.139 s; sync files=18, longest=0.007 s, average=0.003 s; distance=79 kB, estimate=79 kB; lsn=0/5DE9FF0, redo lsn=0/5DE9FF0
+2026-12-04 11:01:52.240 IST [36384] LOG:  database system is shut down
+2026-12-04 11:02:13.030 IST [32252] LOG:  starting PostgreSQL 18.6 on x86_64-windows, compiled by msvc-19.44.35228, 64-bit
+2026-12-04 11:02:13.032 IST [32252] LOG:  listening on IPv4 address "127.0.0.1", port 5433
+2026-12-04 11:02:13.262 IST [17208] LOG:  database system was shut down at 2026-12-04 11:01:52 IST
+2026-12-04 11:02:13.292 IST [32252] LOG:  database system is ready to accept connections
+2026-12-04 11:02:18.916 IST [32736] ERROR:  relation "contact_inquiries" does not exist at character 13
+2026-12-04 11:02:18.916 IST [32736] STATEMENT:  DELETE FROM contact_inquiries
+2026-12-04 11:02:19.579 IST [32252] LOG:  received fast shutdown request
+2026-12-04 11:02:19.607 IST [32252] LOG:  aborting any active transactions
+2026-12-04 11:02:19.626 IST [32252] LOG:  background worker "logical replication launcher" (PID 20864) exited with exit code 1
+2026-12-04 11:02:19.645 IST [24616] LOG:  shutting down
+2026-12-04 11:02:19.652 IST [24616] LOG:  checkpoint starting: shutdown immediate
+2026-12-04 11:02:19.719 IST [24616] LOG:  checkpoint complete: wrote 0 buffers (0.0%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.015 s, sync=0.008 s, total=0.074 s; sync files=2, longest=0.005 s, average=0.004 s; distance=0 kB, estimate=0 kB; lsn=0/5DEA080, redo lsn=0/5DEA080
+2026-12-04 11:02:19.758 IST [32252] LOG:  database system is shut down
+2026-12-04 11:02:37.305 IST [4320] LOG:  starting PostgreSQL 18.6 on x86_64-windows, compiled by msvc-19.44.35228, 64-bit
+2026-12-04 11:02:37.306 IST [4320] LOG:  listening on IPv4 address "127.0.0.1", port 5433
+2026-12-04 11:02:37.563 IST [34908] LOG:  database system was shut down at 2026-12-04 11:02:19 IST
+2026-12-04 11:02:37.662 IST [4320] LOG:  database system is ready to accept connections
+2026-12-04 11:03:15.286 IST [4320] LOG:  received fast shutdown request
+2026-12-04 11:03:15.324 IST [4320] LOG:  aborting any active transactions
+2026-12-04 11:03:15.342 IST [4320] LOG:  background worker "logical replication launcher" (PID 19488) exited with exit code 1
+2026-12-04 11:03:15.344 IST [19220] LOG:  shutting down
+2026-12-04 11:03:15.349 IST [19220] LOG:  checkpoint starting: shutdown immediate
+2026-12-04 11:03:16.280 IST [19220] LOG:  checkpoint complete: wrote 443 buffers (2.7%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.581 s, sync=0.326 s, total=0.936 s; sync files=295, longest=0.036 s, average=0.002 s; distance=1918 kB, estimate=1918 kB; lsn=0/5FC9AB0, redo lsn=0/5FC9AB0
+2026-12-04 11:03:17.089 IST [4320] LOG:  database system is shut down
+2026-12-04 11:03:48.490 IST [3264] LOG:  starting PostgreSQL 18.6 on x86_64-windows, compiled by msvc-19.44.35228, 64-bit
+2026-12-04 11:03:48.495 IST [3264] LOG:  listening on IPv4 address "127.0.0.1", port 5433
+2026-12-04 11:03:48.796 IST [7192] LOG:  database system was shut down at 2026-12-04 11:03:16 IST
+2026-12-04 11:03:48.883 IST [3264] LOG:  database system is ready to accept connections
+2026-12-04 11:04:01.805 IST [3264] LOG:  received fast shutdown request
+2026-12-04 11:04:01.841 IST [3264] LOG:  aborting any active transactions
+2026-12-04 11:04:01.864 IST [3264] LOG:  background worker "logical replication launcher" (PID 35128) exited with exit code 1
+2026-12-04 11:04:01.871 IST [30360] LOG:  shutting down
+2026-12-04 11:04:01.877 IST [30360] LOG:  checkpoint starting: shutdown immediate
+2026-12-04 11:04:02.125 IST [30360] LOG:  checkpoint complete: wrote 27 buffers (0.2%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.140 s, sync=0.067 s, total=0.254 s; sync files=29, longest=0.019 s, average=0.003 s; distance=94 kB, estimate=94 kB; lsn=0/5FE1418, redo lsn=0/5FE1418
+2026-12-04 11:04:02.249 IST [3264] LOG:  database system is shut down
+2026-12-04 11:04:27.430 IST [32124] LOG:  starting PostgreSQL 18.6 on x86_64-windows, compiled by msvc-19.44.35228, 64-bit
+2026-12-04 11:04:27.438 IST [32124] LOG:  listening on IPv4 address "127.0.0.1", port 5433
+2026-12-04 11:04:27.734 IST [13816] LOG:  database system was shut down at 2026-12-04 11:04:02 IST
+2026-12-04 11:04:27.828 IST [32124] LOG:  database system is ready to accept connections
+2026-12-04 11:05:19.442 IST [32124] LOG:  received fast shutdown request
+2026-12-04 11:05:19.480 IST [32124] LOG:  aborting any active transactions
+2026-12-04 11:05:19.504 IST [32124] LOG:  background worker "logical replication launcher" (PID 4912) exited with exit code 1
+2026-12-04 11:05:19.512 IST [7140] LOG:  shutting down
+2026-12-04 11:05:19.517 IST [7140] LOG:  checkpoint starting: shutdown immediate
+2026-12-04 11:05:20.677 IST [7140] LOG:  checkpoint complete: wrote 368 buffers (2.2%), wrote 4 SLRU buffers; 0 WAL file(s) added, 0 removed, 1 recycled; write=0.789 s, sync=0.322 s, total=1.165 s; sync files=261, longest=0.038 s, average=0.002 s; distance=1572 kB, estimate=1572 kB; lsn=0/616A628, redo lsn=0/616A628
+2026-12-04 11:05:21.164 IST [32124] LOG:  database system is shut down
+2026-12-04 11:05:54.694 IST [23460] LOG:  starting PostgreSQL 18.6 on x86_64-windows, compiled by msvc-19.44.35228, 64-bit
+2026-12-04 11:05:54.697 IST [23460] LOG:  listening on IPv4 address "127.0.0.1", port 5433
+2026-12-04 11:05:55.094 IST [16124] LOG:  database system was shut down at 2026-12-04 11:05:20 IST
+2026-12-04 11:05:55.149 IST [23460] LOG:  database system is ready to accept connections
+2026-12-04 11:06:54.190 IST [23460] LOG:  received fast shutdown request
+2026-12-04 11:06:54.229 IST [23460] LOG:  aborting any active transactions
+2026-12-04 11:06:54.252 IST [23460] LOG:  background worker "logical replication launcher" (PID 33568) exited with exit code 1
+2026-12-04 11:06:54.256 IST [15740] LOG:  shutting down
+2026-12-04 11:06:54.261 IST [15740] LOG:  checkpoint starting: shutdown immediate
+2026-12-04 11:06:55.636 IST [15740] LOG:  checkpoint complete: wrote 324 buffers (2.0%), wrote 3 SLRU buffers; 0 WAL file(s) added, 0 removed, 0 recycled; write=0.964 s, sync=0.373 s, total=1.381 s; sync files=211, longest=0.038 s, average=0.002 s; distance=1555 kB, estimate=1555 kB; lsn=0/62EF228, redo lsn=0/62EF228
+2026-12-04 11:06:56.171 IST [23460] LOG:  database system is shut down

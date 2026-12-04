@@ -752,3 +752,17 @@ class PartnerPaperDispatch(Base):
 
     question_paper = relationship("QuestionPaper")
     partner_user = relationship("User", foreign_keys=[partner_user_id])
+
+
+class ContactInquiry(Base):
+    __tablename__ = "contact_inquiries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    parent_name = Column(String(120), nullable=False)
+    student_name = Column(String(120), nullable=True)
+    phone = Column(String(32), nullable=False)
+    email = Column(String(150), nullable=True)
+    student_class = Column(String(64), nullable=True)
+    message = Column(Text, nullable=False)
+    status = Column(String(24), default="NEW", nullable=False, index=True)  # NEW | CONTACTED | ADMITTED
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)

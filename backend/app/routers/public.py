@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import GEMINI_API_KEY
 from app.database import get_db
-from app.models import Announcement, Attendance, Examination, Fee, Mark, OtpCode, Parent, Payment, QuestionPaper, ResultApproval, Role, SchoolClass, Student, StudentCertificate, Subject, Teacher, TeacherAssignment, TeacherSalaryPayout, User
+from app.models import Announcement, Attendance, ContactInquiry, Examination, Fee, Mark, OtpCode, Parent, Payment, QuestionPaper, ResultApproval, Role, SchoolClass, Student, StudentCertificate, Subject, Teacher, TeacherAssignment, TeacherSalaryPayout, User
 from app.schemas import (
     AiAssistantRequest,
     ContactInquiryRequest,
@@ -30,7 +30,7 @@ from app.services.helpers import (
     list_revaluations_serialized,
     serialize_certificate,
 )
-from app.services.notifications import build_direct_links, send_notification
+from app.services.notifications import build_direct_links, dispatch_group_workflow_event, send_notification
 from app.services.ai_subject_engine import (
     build_generic_study_fallback,
     build_subject_answer,
@@ -143,18 +143,55 @@ def get_public_home(db: Session = Depends(get_db)):
 
 @router.post("/contact")
 def submit_contact_inquiry(payload: ContactInquiryRequest, request: Request, db: Session = Depends(get_db)):
+    from urllib.parse import quote
+
+    settings = get_or_create_settings(db)
+    row = ContactInquiry(
+        parent_name=payload.name.strip(),
+        student_name=(payload.student_name or "").strip() or None,
+        phone=payload.phone.strip(),
+        email=(payload.email or "").strip() or None,
+        student_class=(payload.student_class or "").strip() or None,
+        message=payload.message.strip(),
+        status="NEW",
+    )
+    db.add(row)
+    db.flush()
+
+    admin_digits = "".join(ch for ch in (settings.phone or "+917204209785") if ch.isdigit())[-10:] or "7204209785"
+    wa_text = (
+        f"AK TUITION ENQUIRY (#AKENQ-{row.id})\n"
+        f"Parent Name: {row.parent_name}\n"
+        f"Student Name: {row.student_name or '-'}\n"
+        f"Class: {row.student_class or '-'}\n"
+        f"Phone: {row.phone}\n"
+        f"Message: {row.message}"
+    )
+    wa_url = f"https://wa.me/91{admin_digits}?text={quote(wa_text)}"
+
+    dispatch_group_workflow_event(
+        db,
+        event_type="PARENT_ENQUIRY",
+        title=f"New Parent Enquiry #AKENQ-{row.id} ({row.parent_name})",
+        message=f"{row.parent_name} ({row.phone}) enquired for {row.student_class or 'Tuition'}: {row.message[:140]}",
+        entity_id=str(row.id),
+    )
     log_audit(
         db,
         user_id=None,
         action="PUBLIC_CONTACT_INQUIRY",
         entity_type="contact_inquiry",
+        entity_id=str(row.id),
         details=payload.model_dump(),
         request=request,
     )
     db.commit()
     return {
+        "id": row.id,
         "status": "received",
-        "message": "Thank you for contacting AK Tuition! Our admissions coordinator will reach out shortly.",
+        "whatsapp_url": wa_url,
+        "admin_phone": settings.phone,
+        "message": f"Enquiry #AKENQ-{row.id} saved to AK Tuition Admin Portal! Opening WhatsApp to send directly to {settings.phone}.",
     }
 
 

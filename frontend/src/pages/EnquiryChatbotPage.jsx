@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Languages, ArrowLeft, Phone } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Languages, Phone, Send } from "lucide-react";
 import api from "../api/client";
 import WhatsAppChatBox from "../components/WhatsAppChatBox";
 
@@ -35,6 +35,54 @@ export default function EnquiryChatbotPage() {
   const [language, setLanguage] = useState("both"); // both | en | kn
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
+  const [classList, setClassList] = useState([]);
+  const [enqForm, setEnqForm] = useState({
+    name: "",
+    student_name: "",
+    phone: "",
+    student_class: "",
+    email: "",
+    message: "",
+  });
+  const [enqBusy, setEnqBusy] = useState(false);
+  const [enqError, setEnqError] = useState("");
+  const [enqSuccess, setEnqSuccess] = useState(null);
+
+  useEffect(() => {
+    api.get("/api/public/classes").then((r) => setClassList(r.data || [])).catch(() => {});
+  }, []);
+
+  const submitParentEnquiry = async (e) => {
+    e.preventDefault();
+    setEnqError("");
+    if (!enqForm.name.trim() || !enqForm.phone.trim() || !enqForm.message.trim()) {
+      setEnqError("Please enter Parent Name, WhatsApp Mobile Number, and Enquiry Message.");
+      return;
+    }
+    setEnqBusy(true);
+    try {
+      const res = await api.post("/api/public/contact", {
+        name: enqForm.name.trim(),
+        student_name: enqForm.student_name.trim() || null,
+        phone: enqForm.phone.trim(),
+        student_class: enqForm.student_class.trim() || null,
+        email: enqForm.email.trim() || null,
+        message: enqForm.message.trim(),
+      });
+      setEnqSuccess(res.data);
+      setEnqForm({ name: "", student_name: "", phone: "", student_class: "", email: "", message: "" });
+      if (res.data?.whatsapp_url) {
+        const waWin = window.open(res.data.whatsapp_url, "_blank", "noopener,noreferrer");
+        if (!waWin) {
+          window.location.href = res.data.whatsapp_url;
+        }
+      }
+    } catch (err) {
+      setEnqError(err.response?.data?.detail || "Could not submit enquiry. Please check fields.");
+    } finally {
+      setEnqBusy(false);
+    }
+  };
   const [messages, setMessages] = useState([
     {
       role: "assistant",
@@ -110,6 +158,109 @@ export default function EnquiryChatbotPage() {
       </header>
 
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 py-6 flex flex-col gap-4">
+        {/* Official Parent / Student Enquiry Form -> Saves to Admin Portal & Direct WhatsApp */}
+        <section className="bg-white rounded-2xl p-5 border-2 border-[#081B4B] shadow-sm space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-extrabold text-sm sm:text-base text-[#081B4B]">
+                Parent &amp; Student Admission Enquiry (Direct WhatsApp + Admin Portal Inbox)
+              </h2>
+              <p className="text-xs text-slate-600">
+                Fill your details below — your enquiry appears immediately in <strong>AK Tuition Admin Portal</strong> and navigates directly to <strong>WhatsApp</strong> ready to send.
+              </p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold">
+              Instant WhatsApp + Admin Alert
+            </span>
+          </div>
+
+          {enqError && (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs font-semibold text-red-700">
+              {enqError}
+            </div>
+          )}
+
+          {enqSuccess && (
+            <div className="p-4 rounded-xl bg-emerald-50 border-2 border-emerald-400 text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-extrabold text-sm">{enqSuccess.message}</div>
+                  <div className="text-[11px] text-emerald-800 mt-0.5">
+                    If WhatsApp did not open automatically, click the green button on the right to send your pre-filled WhatsApp message now.
+                  </div>
+                </div>
+              </div>
+              {enqSuccess.whatsapp_url && (
+                <a
+                  href={enqSuccess.whatsapp_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="px-4 py-2 rounded-xl bg-[#25D366] hover:bg-[#1ebd59] text-white font-extrabold inline-flex items-center gap-1.5 shrink-0 shadow"
+                >
+                  <Send className="w-3.5 h-3.5" /> Open WhatsApp Message Now
+                </a>
+              )}
+            </div>
+          )}
+
+          <form onSubmit={submitParentEnquiry} className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+            <input
+              required
+              placeholder="Parent / Guardian Name *"
+              value={enqForm.name}
+              onChange={(e) => setEnqForm({ ...enqForm, name: e.target.value })}
+              className="rounded-xl border border-slate-300 px-3 py-2.5 bg-white"
+            />
+            <input
+              placeholder="Student Name (Optional)"
+              value={enqForm.student_name}
+              onChange={(e) => setEnqForm({ ...enqForm, student_name: e.target.value })}
+              className="rounded-xl border border-slate-300 px-3 py-2.5 bg-white"
+            />
+            <input
+              required
+              type="tel"
+              placeholder="Parent Mobile / WhatsApp No. *"
+              value={enqForm.phone}
+              onChange={(e) => setEnqForm({ ...enqForm, phone: e.target.value })}
+              className="rounded-xl border border-slate-300 px-3 py-2.5 bg-white"
+            />
+            <select
+              value={enqForm.student_class}
+              onChange={(e) => setEnqForm({ ...enqForm, student_class: e.target.value })}
+              className="rounded-xl border border-slate-300 px-3 py-2.5 bg-white"
+            >
+              <option value="">Select Class (Optional)</option>
+              {Array.from(new Set(classList.map((c) => c.name))).map((clsName) => (
+                <option key={clsName} value={clsName}>{clsName}</option>
+              ))}
+              <option value="General Enquiry">General Enquiry</option>
+            </select>
+            <input
+              type="email"
+              placeholder="Email (Optional)"
+              value={enqForm.email}
+              onChange={(e) => setEnqForm({ ...enqForm, email: e.target.value })}
+              className="rounded-xl border border-slate-300 px-3 py-2.5 bg-white"
+            />
+            <input
+              required
+              placeholder="Your Enquiry / Admission Question / Preferred Timing *"
+              value={enqForm.message}
+              onChange={(e) => setEnqForm({ ...enqForm, message: e.target.value })}
+              className="sm:col-span-2 lg:col-span-2 rounded-xl border border-slate-300 px-3 py-2.5 bg-white"
+            />
+            <button
+              type="submit"
+              disabled={enqBusy}
+              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold inline-flex items-center justify-center gap-1.5 disabled:opacity-60 shadow"
+            >
+              <Send className="w-3.5 h-3.5" /> {enqBusy ? "Sending..." : "Send to WhatsApp & Admin"}
+            </button>
+          </form>
+        </section>
+
         {/* Language selector bar */}
         <div className="bg-white rounded-xl p-4 border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-[#081B4B]">

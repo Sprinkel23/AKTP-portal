@@ -19,19 +19,23 @@ def auth_header(token: str) -> dict:
 
 
 def run_verification():
-    from app.database import SessionLocal
-    from app.models import AcademicYear, Announcement, ClassSubject, Role, SchoolClass, Subject, User
+    from app.database import Base, SessionLocal, engine
+    from app.models import AcademicYear, Announcement, AuditLog, ClassSubject, ContactInquiry, Role, SchoolClass, Subject, User
+    from app.security import verify_password
     from app.seed import seed_database
 
+    Base.metadata.create_all(bind=engine)
     _db = SessionLocal()
     try:
-        if _db.query(Announcement).count() == 0:
-            _db.query(ClassSubject).delete()
-            _db.query(Subject).delete()
-            _db.query(SchoolClass).delete()
-            _db.query(AcademicYear).delete()
-            _db.query(User).delete()
-            _db.query(Role).delete()
+        ak001 = _db.query(User).filter(User.username == "AK001").first()
+        needs_reseed = (
+            _db.query(Announcement).count() == 0
+            or not ak001
+            or not verify_password("Student@123", ak001.password_hash)
+        )
+        if needs_reseed:
+            for tbl in reversed(Base.metadata.sorted_tables):
+                _db.execute(tbl.delete())
             _db.commit()
             seed_database(_db)
     finally:
@@ -1622,6 +1626,45 @@ def run_verification():
         up_staff_pin = apv_up.json()["staff_download_pin"]
         staff_dl = client.get(f"/api/staff/question-papers/{up_qp_id}/pdf?pin={up_staff_pin}", headers=auth_header(staff_auth["access_token"]))
         assert staff_dl.status_code == 200 and staff_dl.content == sample_pdf_bytes
+
+        # 21C. Parent Enquiry Form -> Direct WhatsApp URL + Admin Portal Inbox & Batch Credentials PDF -> Teacher Chat Share
+        enq_res = client.post(
+            "/api/public/contact",
+            json={
+                "name": "Ramesh Kumar",
+                "student_name": "Kavya R",
+                "phone": "+919845012345",
+                "student_class": "Class 10",
+                "message": "Need Class 10 admission details and timings.",
+            },
+        )
+        assert enq_res.status_code == 200, enq_res.text
+        enq_json = enq_res.json()
+        assert enq_json["whatsapp_url"].startswith("https://wa.me/") and "Ramesh" in enq_json["whatsapp_url"], enq_json
+        inq_list = client.get("/api/admin/inquiries", headers=auth_header(admin_auth["access_token"]))
+        assert inq_list.status_code == 200 and any(x["parent_name"] == "Ramesh Kumar" and x["status"] == "NEW" for x in inq_list.json()), inq_list.text
+        inq_id = enq_json["id"]
+        assert client.patch(f"/api/admin/inquiries/{inq_id}", headers=auth_header(admin_auth["access_token"]), json={"status": "CONTACTED"}).status_code == 200
+
+        cred_pdf_res = client.post(
+            "/api/admin/credentials/pdf",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"scope": "students_parents", "class_id": class10["id"], "reset_passwords": False},
+        )
+        assert cred_pdf_res.status_code == 200 and cred_pdf_res.content.startswith(b"%PDF"), cred_pdf_res.text
+
+        t_chat_info = client.get("/api/teacher/chat", headers=auth_header(teacher_auth["access_token"])).json()
+        target_tid = t_chat_info["teacher_id"]
+        share_chat_pdf = client.post(
+            f"/api/admin/chats/{target_tid}/share-credentials-pdf",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"scope": "students_parents", "class_id": class10["id"], "reset_passwords": True},
+        )
+        assert share_chat_pdf.status_code == 200, share_chat_pdf.text
+        sc_data = share_chat_pdf.json()
+        assert sc_data["attachment_kind"] == "FILE" and "AK_Credentials_" in sc_data["attachment_name"] and sc_data["account_count"] >= 1, sc_data
+        t_att_dl = client.get(f"/api/teacher/chat/attachments/{sc_data['id']}", headers=auth_header(teacher_auth["access_token"]))
+        assert t_att_dl.status_code == 200 and t_att_dl.content.startswith(b"%PDF"), f"{t_att_dl.status_code}: {t_att_dl.text}"
 
         # 22. 1-Click Wipe All Portal Data (preserves Admin & Settings, wipes students/marks/attendance/news)
         assert client.post("/api/admin/records/wipe-all", headers=auth_header(teacher_auth["access_token"]), json={"confirm_phrase": "DELETE EVERYTHING"}).status_code == 403

@@ -200,6 +200,14 @@ export default function AdminPortal() {
   const [credLoading, setCredLoading] = useState(false);
   const [credResult, setCredResult] = useState(null);
   const [issuedCredMap, setIssuedCredMap] = useState({});
+  const [credPdfFilter, setCredPdfFilter] = useState({
+    scope: "students_parents",
+    class_id: "",
+    teacher_id: "",
+    reset_passwords: true,
+  });
+  const [credPdfBusy, setCredPdfBusy] = useState(false);
+  const [inquiries, setInquiries] = useState([]);
   const [partnerAccounts, setPartnerAccounts] = useState([]);
   const [partnerForm, setPartnerForm] = useState({ college_name: "", username: "", phone: "", email: "", password: "" });
   const [partnerTargetMap, setPartnerTargetMap] = useState({});
@@ -216,7 +224,7 @@ export default function AdminPortal() {
 
   const loadAll = async () => {
     try {
-      const [dRes, sRes, tRes, cRes, subRes, exRes, apRes, anRes, nRes, setRes, fRes, salRes, stfRes, qpRes, rvRes, certRes, chatRes, prtRes] = await Promise.all([
+      const [dRes, sRes, tRes, cRes, subRes, exRes, apRes, anRes, nRes, setRes, fRes, salRes, stfRes, qpRes, rvRes, certRes, chatRes, prtRes, inqRes] = await Promise.all([
         api.get("/api/admin/dashboard"),
         api.get("/api/admin/students"),
         api.get("/api/admin/teachers"),
@@ -235,6 +243,7 @@ export default function AdminPortal() {
         api.get("/api/admin/certificates").catch(() => ({ data: [] })),
         api.get("/api/admin/chats").catch(() => ({ data: [] })),
         api.get("/api/admin/partners").catch(() => ({ data: [] })),
+        api.get("/api/admin/inquiries").catch(() => ({ data: [] })),
       ]);
       setDash(dRes.data);
       setStudents(sRes.data);
@@ -253,6 +262,7 @@ export default function AdminPortal() {
       setRevals(rvRes.data || []);
       setCertificates(certRes.data || []);
       setPartnerAccounts(prtRes.data || []);
+      setInquiries(inqRes.data || []);
       const threads = chatRes.data || [];
       setChatThreads(threads);
       if (!selectedChatTeacher && threads.length > 0) {
@@ -425,7 +435,69 @@ export default function AdminPortal() {
   const pendingSalaryCount = (salaryData.payouts || []).filter((p) => p.status === "PENDING").length;
   const pendingCertCount = certificates.filter((c) => c.status === "PENDING").length;
   const pendingRevalCount = revals.filter((r) => r.status === "PENDING").length;
+  const handleDownloadCredentialsPdf = async (override = {}) => {
+    setCredPdfBusy(true);
+    try {
+      const cfg = { ...credPdfFilter, ...override };
+      const res = await api.post(
+        "/api/admin/credentials/pdf",
+        {
+          scope: cfg.scope || "students_parents",
+          class_id: cfg.class_id ? Number(cfg.class_id) : null,
+          teacher_id: cfg.teacher_id ? Number(cfg.teacher_id) : null,
+          reset_passwords: Boolean(cfg.reset_passwords),
+        },
+        { responseType: "blob" }
+      );
+      const blob = new Blob([res.data], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "AK_Portal_Credentials_Sheet.pdf";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      notify("All matched Portal Login Credentials downloaded in PDF!");
+    } catch (err) {
+      notify(err.response?.data?.detail || "Could not generate Credentials PDF (check matching records).", "error");
+    } finally {
+      setCredPdfBusy(false);
+    }
+  };
+
+  const handleShareCredentialsPdfInChat = async (targetTeacherId) => {
+    const tid = Number(targetTeacherId || credPdfFilter.teacher_id || selectedChatTeacher?.teacher_id || 0);
+    if (!tid) {
+      notify("Select a Teacher first to send the Credentials PDF in Live Chat.", "error");
+      return;
+    }
+    setCredPdfBusy(true);
+    try {
+      const res = await api.post(`/api/admin/chats/${tid}/share-credentials-pdf`, {
+        scope: credPdfFilter.scope || "students_parents",
+        class_id: credPdfFilter.class_id ? Number(credPdfFilter.class_id) : null,
+        teacher_id: credPdfFilter.teacher_id ? Number(credPdfFilter.teacher_id) : tid,
+        reset_passwords: Boolean(credPdfFilter.reset_passwords),
+      });
+      notify(`Shared Credentials PDF (${res.data.account_count} accounts) directly in Teacher Live Chat!`);
+      if (selectedChatTeacher?.teacher_id === tid) {
+        await openTeacherChat(selectedChatTeacher);
+      } else {
+        const thr = chatThreads.find((x) => x.teacher_id === tid);
+        if (thr) await openTeacherChat(thr);
+      }
+      const chatListRes = await api.get("/api/admin/chats").catch(() => ({ data: [] }));
+      setChatThreads(chatListRes.data || []);
+    } catch (err) {
+      notify(err.response?.data?.detail || "Could not send Credentials PDF to Teacher chat.", "error");
+    } finally {
+      setCredPdfBusy(false);
+    }
+  };
+
   const unreadChatCount = chatThreads.reduce((acc, t) => acc + (t.unread_count || 0), 0);
+  const newInquiriesCount = inquiries.filter((iq) => iq.status === "NEW").length;
 
   const navItems = [
     { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -440,7 +512,7 @@ export default function AdminPortal() {
     { id: "salaries", label: "Faculty Salaries", icon: Landmark, badge: pendingSalaryCount },
     { id: "papers", label: "QP Creator & Dispatch", icon: ShieldCheck, badge: adminPapers.length },
     { id: "chats", label: "Teacher Support Chat", icon: MessageSquare, badge: unreadChatCount },
-    { id: "notifications", label: "WhatsApp & SMS Alerts", icon: Bell },
+    { id: "notifications", label: "Alerts & Parent Enquiries", icon: Bell, badge: newInquiriesCount },
     { id: "announcements", label: "Official Circulars & News", icon: Megaphone },
     { id: "reports", label: "PDF & Excel Reports", icon: FileSpreadsheet },
     { id: "delete_records", label: "Delete Any Record", icon: Trash2 },
@@ -651,8 +723,13 @@ export default function AdminPortal() {
               { label: "Published Results", val: dash.cards.published_results, color: "border-emerald-700" },
               { label: "Pending Result Approvals", val: dash.cards.pending_result_approvals, color: "border-red-600" },
               { label: "Active Practice Tests", val: dash.cards.active_practice_tests, color: "border-gold-500" },
+              { label: "Parent Enquiries (New)", val: `${newInquiriesCount} / ${inquiries.length}`, color: "border-emerald-600", clickTab: "notifications" },
             ].map((card) => (
-              <div key={card.label} className={`bg-white rounded-2xl p-4 shadow-sm border-l-4 ${card.color}`}>
+              <div
+                key={card.label}
+                onClick={card.clickTab ? () => setTab(card.clickTab) : undefined}
+                className={`bg-white rounded-2xl p-4 shadow-sm border-l-4 ${card.color} ${card.clickTab ? "cursor-pointer hover:bg-slate-50" : ""}`}
+              >
                 <div className="text-xs font-semibold text-slate-500 uppercase">{card.label}</div>
                 <div className="text-xl sm:text-2xl font-extrabold text-navy-900 mt-1">{card.val}</div>
               </div>
@@ -763,30 +840,40 @@ export default function AdminPortal() {
                 ))}
               </select>
             </div>
-            <button
-              onClick={() => {
-                setEditingStudent(null);
-                setStudentForm({
-                  student_name: "",
-                  date_of_birth: "",
-                  gender: "Male",
-                  class_id: classes[0]?.id || "",
-                  section: "A",
-                  address: "",
-                  student_phone: "",
-                  parent_name: "",
-                  parent_phone: "",
-                  assigned_teacher_id: "",
-                  total_fees: "",
-                  student_password: "",
-                  parent_password: "",
-                });
-                setStudentModal(true);
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-navy-900 hover:bg-royal-600 text-white text-sm font-semibold"
-            >
-              <Plus className="w-4 h-4" /> Add Student (Auto AK ID)
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={credPdfBusy}
+                onClick={() => handleDownloadCredentialsPdf({ scope: "students_parents", class_id: classFilter || "" })}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm font-semibold disabled:opacity-60"
+              >
+                <Download className="w-4 h-4" /> All Credentials PDF
+              </button>
+              <button
+                onClick={() => {
+                  setEditingStudent(null);
+                  setStudentForm({
+                    student_name: "",
+                    date_of_birth: "",
+                    gender: "Male",
+                    class_id: classes[0]?.id || "",
+                    section: "A",
+                    address: "",
+                    student_phone: "",
+                    parent_name: "",
+                    parent_phone: "",
+                    assigned_teacher_id: "",
+                    total_fees: "",
+                    student_password: "",
+                    parent_password: "",
+                  });
+                  setStudentModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-navy-900 hover:bg-royal-600 text-white text-sm font-semibold"
+              >
+                <Plus className="w-4 h-4" /> Add Student (Auto AK ID)
+              </button>
+            </div>
           </div>
 
           <div className="bg-red-50/70 border border-red-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
@@ -2756,9 +2843,112 @@ export default function AdminPortal() {
         </div>
       )}
 
-      {/* NOTIFICATIONS (WHATSAPP & SMS ALERTS) */}
+      {/* NOTIFICATIONS (WHATSAPP & SMS ALERTS + PARENT ENQUIRIES INBOX) */}
       {tab === "notifications" && (
         <div className="space-y-6">
+          <div className="bg-white rounded-2xl p-5 shadow-sm border-2 border-[#081B4B] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="font-extrabold text-navy-900 text-base">
+                  Incoming Parent &amp; Student Enquiries ({inquiries.length})
+                </h3>
+                <p className="text-xs text-slate-600">
+                  Every enquiry submitted on <strong>/enquiry</strong> appears here cleanly and opens WhatsApp directly to your official number.
+                </p>
+              </div>
+              <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-900 text-xs font-extrabold">
+                New: {newInquiriesCount}
+              </span>
+            </div>
+            {inquiries.length === 0 ? (
+              <div className="p-4 rounded-xl bg-slate-50 border text-xs text-slate-500 text-center">
+                No website/WhatsApp parent enquiries received yet.
+              </div>
+            ) : (
+              <div className="divide-y border rounded-xl max-h-96 overflow-y-auto">
+                {inquiries.map((iq) => (
+                  <div key={iq.id} className="p-3.5 flex flex-wrap items-start justify-between gap-3 text-xs bg-white hover:bg-slate-50">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono font-bold text-[#081B4B] bg-blue-50 px-2 py-0.5 rounded">#AKENQ-{iq.id}</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full font-extrabold text-[10px] ${
+                            iq.status === "NEW"
+                              ? "bg-amber-100 text-amber-900"
+                              : iq.status === "ADMITTED"
+                              ? "bg-emerald-100 text-emerald-800"
+                              : "bg-blue-100 text-blue-800"
+                          }`}
+                        >
+                          {iq.status}
+                        </span>
+                        <span className="font-bold text-navy-900 text-sm">{iq.parent_name}</span>
+                        {iq.student_name && <span className="text-slate-600">Student: <strong>{iq.student_name}</strong></span>}
+                        {iq.student_class && <span className="px-2 py-0.5 rounded bg-slate-100 font-semibold">{iq.student_class}</span>}
+                      </div>
+                      <div className="text-slate-700">
+                        Phone: <strong className="font-mono">{iq.phone}</strong>
+                        {iq.email && <span> • {iq.email}</span>}
+                        <span className="ml-2 text-slate-400">({iq.created_at_label})</span>
+                      </div>
+                      <p className="text-slate-800 bg-slate-50 rounded-lg px-2.5 py-1.5 border">{iq.message}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {iq.whatsapp_reply_url && (
+                        <a
+                          href={iq.whatsapp_reply_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="px-3 py-1.5 rounded-lg bg-[#25D366] hover:bg-[#1ebd59] text-white font-bold inline-flex items-center gap-1"
+                        >
+                          <Send className="w-3 h-3" /> WhatsApp Parent
+                        </a>
+                      )}
+                      {iq.status !== "CONTACTED" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.patch(`/api/admin/inquiries/${iq.id}`, { status: "CONTACTED" });
+                            notify(`Enquiry #AKENQ-${iq.id} marked Contacted.`);
+                            loadAll();
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-bold"
+                        >
+                          Mark Contacted
+                        </button>
+                      )}
+                      {iq.status !== "ADMITTED" && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await api.patch(`/api/admin/inquiries/${iq.id}`, { status: "ADMITTED" });
+                            notify(`Enquiry #AKENQ-${iq.id} marked Admitted.`);
+                            loadAll();
+                          }}
+                          className="px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white font-bold"
+                        >
+                          Admitted
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm(`Delete enquiry #AKENQ-${iq.id}?`)) return;
+                          await api.delete(`/api/admin/inquiries/${iq.id}`);
+                          notify(`Enquiry #AKENQ-${iq.id} deleted.`);
+                          loadAll();
+                        }}
+                        className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700"
+                        title="Delete Enquiry"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           <div className="bg-white rounded-2xl p-4 border space-y-2">
             <div className="flex flex-wrap items-center gap-3 text-xs">
               <strong className="text-sm text-navy-900">Automated Delivery Status:</strong>
@@ -3882,9 +4072,85 @@ export default function AdminPortal() {
                   <KeyRound className="w-4 h-4 text-[#C9A227]" /> Admin-Only Credentials Assistant (Share Student, Teacher, Staff &amp; Partner Logins)
                 </h3>
                 <p className="text-xs text-slate-600">
-                  Private — visible ONLY inside Admin Portal (hidden from public chat). Ask for any person/role below to get Login ID, reset password, and share directly.
+                  Private — visible ONLY inside Admin Portal (hidden from public chat). Export &amp; send ALL student/parent/teacher credentials in ONE PDF according to Teacher or Class need, OR search any individual login below.
                 </p>
               </div>
+            </div>
+
+            {/* Batch Credentials PDF Exporter + 1-Click Send to Teacher Live Chat */}
+            <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-300 space-y-3 text-xs">
+              <div className="font-extrabold text-emerald-950 text-sm">
+                Share ALL Credentials in 1 Official PDF (Filtered by Teacher / Class / Role)
+              </div>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <select
+                  value={credPdfFilter.scope}
+                  onChange={(e) => setCredPdfFilter({ ...credPdfFilter, scope: e.target.value })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white font-semibold"
+                >
+                  <option value="students_parents">Students + Parents (Combined)</option>
+                  <option value="students_only">Students Only</option>
+                  <option value="parents_only">Parents Only</option>
+                  <option value="teachers">All Teachers</option>
+                  <option value="staff_partners">Staff &amp; Partner Colleges</option>
+                  <option value="all">EVERY Account in Portal</option>
+                </select>
+                <select
+                  value={credPdfFilter.class_id}
+                  onChange={(e) => setCredPdfFilter({ ...credPdfFilter, class_id: e.target.value })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                >
+                  <option value="">All Classes (or Teacher Assigned)</option>
+                  {classes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name} ({c.section})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={credPdfFilter.teacher_id}
+                  onChange={(e) => setCredPdfFilter({ ...credPdfFilter, teacher_id: e.target.value })}
+                  className="rounded-xl border border-slate-300 px-3 py-2 bg-white"
+                >
+                  <option value="">Select Teacher (for Class Scope / Chat Share)</option>
+                  {teachers.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.teacher_name} ({t.teacher_code})
+                    </option>
+                  ))}
+                </select>
+                <label className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border bg-white font-semibold text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(credPdfFilter.reset_passwords)}
+                    onChange={(e) => setCredPdfFilter({ ...credPdfFilter, reset_passwords: e.target.checked })}
+                  />
+                  Include Fresh Passwords in PDF
+                </label>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={credPdfBusy}
+                  onClick={() => handleDownloadCredentialsPdf()}
+                  className="px-4 py-2 rounded-xl bg-[#081B4B] hover:bg-blue-900 text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  <Download className="w-3.5 h-3.5" /> {credPdfBusy ? "Generating PDF..." : "Download All Credentials PDF"}
+                </button>
+                <button
+                  type="button"
+                  disabled={credPdfBusy || (!credPdfFilter.teacher_id && !selectedChatTeacher?.teacher_id)}
+                  onClick={() => handleShareCredentialsPdfInChat(credPdfFilter.teacher_id || selectedChatTeacher?.teacher_id)}
+                  className="px-4 py-2 rounded-xl bg-[#075E54] hover:bg-[#064e46] text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Send Credentials PDF in Live Chat
+                  {selectedChatTeacher && !credPdfFilter.teacher_id ? ` (${selectedChatTeacher.teacher_name})` : ""}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
                 {[
                   { label: "All Students", q: "all students" },
