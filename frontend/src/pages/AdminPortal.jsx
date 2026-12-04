@@ -188,6 +188,9 @@ export default function AdminPortal() {
   const [selectedDelIds, setSelectedDelIds] = useState([]);
   const [delSearch, setDelSearch] = useState("");
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [wipeModalOpen, setWipeModalOpen] = useState(false);
+  const [wipeKeepClasses, setWipeKeepClasses] = useState(true);
+  const [wipeBusy, setWipeBusy] = useState(false);
   const [chatThreads, setChatThreads] = useState([]);
   const [selectedChatTeacher, setSelectedChatTeacher] = useState(null);
   const [selectedChatMessages, setSelectedChatMessages] = useState([]);
@@ -277,6 +280,36 @@ export default function AdminPortal() {
       setDelRecordId("");
     } finally {
       setDelLoading(false);
+    }
+  };
+
+  const handleWipeAllPortalData = async () => {
+    setWipeBusy(true);
+    try {
+      const res = await api.post("/api/admin/records/wipe-all", {
+        confirm_phrase: "DELETE EVERYTHING",
+        keep_classes_subjects: wipeKeepClasses,
+      });
+      setWipeModalOpen(false);
+      setSelectedStudentIds([]);
+      setSelectedDelIds([]);
+      setDelRecords([]);
+      setDelRecordId("");
+      setSelectedChatTeacher(null);
+      setSelectedChatMessages([]);
+      setCredResult(null);
+      notify(res.data.message);
+      await loadAll();
+      if (tab === "delete_records") {
+        await loadDeleteRecords(delType);
+      }
+      if (tab === "settings") {
+        api.get("/api/admin/audit-logs").then((r) => setAuditLogs(r.data)).catch(() => {});
+      }
+    } catch (err) {
+      notify(err.response?.data?.detail || "Could not wipe portal data.", "error");
+    } finally {
+      setWipeBusy(false);
     }
   };
 
@@ -3327,6 +3360,23 @@ export default function AdminPortal() {
           filteredDelRecords.every((rec) => selectedDelIds.includes(rec.id));
         return (
           <div className="space-y-5">
+            <div className="bg-gradient-to-r from-red-700 to-rose-800 text-white rounded-2xl p-5 shadow-md flex flex-wrap items-center justify-between gap-4 border border-red-900/30">
+              <div className="space-y-1 max-w-2xl">
+                <h3 className="font-extrabold text-base sm:text-lg flex items-center gap-2">
+                  <Trash2 className="w-5 h-5" /> 1-Click Delete EVERYTHING in Portal Dataset
+                </h3>
+                <p className="text-xs text-red-100 leading-relaxed">
+                  Permanently clear ALL stored tuition records at once — <strong>Student details, Marks &amp; Results, Attendance, Latest News &amp; Circulars, Exams, Question Papers, Quizzes, Fees/Payments, Teachers, Staff, Partner Colleges, and Chat logs</strong> (Admin login &amp; portal settings stay safe).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWipeModalOpen(true)}
+                className="px-5 py-3 rounded-xl bg-white text-red-800 hover:bg-red-50 font-black text-xs sm:text-sm shadow-lg inline-flex items-center gap-2 shrink-0"
+              >
+                <Trash2 className="w-4 h-4" /> Delete ALL Portal Data
+              </button>
+            </div>
             <div className="bg-white rounded-2xl p-6 shadow-sm border space-y-4">
               <div>
                 <h3 className="font-bold text-navy-900 text-lg">Delete Any Data or Students (Select One, Multi-Select, or Select All)</h3>
@@ -3774,6 +3824,24 @@ export default function AdminPortal() {
 
             <button type="submit" className="px-6 py-2.5 rounded-xl bg-navy-900 text-white text-sm font-bold">Save All Settings</button>
           </form>
+
+          <div className="bg-red-50 border-2 border-red-200 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1 max-w-2xl">
+              <h3 className="font-extrabold text-red-900 text-base flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-red-700" /> Danger Zone: Delete ALL Tuition &amp; Dataset Records
+              </h3>
+              <p className="text-xs text-red-800">
+                Wipes every student, mark, attendance entry, latest news/circular, exam, fee payment, quiz, question paper, teacher, staff, and partner record in one click.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setWipeModalOpen(true)}
+              className="px-4 py-2.5 rounded-xl bg-red-700 hover:bg-red-800 text-white font-extrabold text-xs sm:text-sm inline-flex items-center gap-2 shadow"
+            >
+              <Trash2 className="w-4 h-4" /> Delete ALL Portal Data
+            </button>
+          </div>
 
           <div className="bg-white rounded-2xl p-5 shadow-sm border">
             <h3 className="font-bold text-navy-900 mb-3">System Audit Logs</h3>
@@ -4337,6 +4405,65 @@ export default function AdminPortal() {
                 className="px-4 py-2 rounded-lg bg-[#081B4B] text-white text-xs font-bold"
               >
                 {savingAdminScheme ? "Saving..." : "Save Manual Scheme & Open PDF"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {wipeModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl border-2 border-red-300">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-extrabold text-lg text-red-800 flex items-center gap-2">
+                  <Trash2 className="w-5 h-5" /> Delete ALL Portal Data?
+                </h3>
+                <p className="text-xs text-slate-600 mt-1">
+                  This permanently erases everything currently stored in the portal dataset and cannot be undone.
+                </p>
+              </div>
+              <button type="button" onClick={() => !wipeBusy && setWipeModalOpen(false)} className="text-slate-400 hover:text-slate-700">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="bg-red-50 border border-red-200 rounded-xl p-3.5 text-xs text-red-900 space-y-1">
+              <div className="font-bold">Everything below will be permanently deleted:</div>
+              <ul className="list-disc pl-5 space-y-0.5">
+                <li>All <strong>Student Details, Enrollments, Certificates &amp; Parent Logins</strong></li>
+                <li>All <strong>Marks, Exam Results, Published Banners &amp; Revaluations</strong></li>
+                <li>All <strong>Student &amp; Teacher Attendance Logs</strong></li>
+                <li>All <strong>Latest News, Announcements &amp; Official Circulars</strong></li>
+                <li>All <strong>Question Papers, Quizzes, Fees, Payments, Teachers, Staff, Partners &amp; Chats</strong></li>
+              </ul>
+              <div className="pt-1 font-semibold text-emerald-800">
+                Note: Your Admin login account and Institution Settings (branding / AI keys) remain safe.
+              </div>
+            </div>
+            <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 bg-slate-50 p-3 rounded-xl border cursor-pointer">
+              <input
+                type="checkbox"
+                checked={wipeKeepClasses}
+                onChange={(e) => setWipeKeepClasses(e.target.checked)}
+              />
+              Keep Classes &amp; Subjects structure (LKG–Class 10) so you can add new students immediately
+            </label>
+            <div className="flex flex-wrap justify-end gap-2 pt-2 border-t">
+              <button
+                type="button"
+                disabled={wipeBusy}
+                onClick={() => setWipeModalOpen(false)}
+                className="px-4 py-2 rounded-xl border text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={wipeBusy}
+                onClick={handleWipeAllPortalData}
+                className="px-5 py-2.5 rounded-xl bg-red-700 hover:bg-red-800 text-white text-xs sm:text-sm font-black inline-flex items-center gap-2 disabled:opacity-60 shadow"
+              >
+                <Trash2 className="w-4 h-4" /> {wipeBusy ? "Deleting Everything..." : "Yes, Delete Everything Permanently"}
               </button>
             </div>
           </div>

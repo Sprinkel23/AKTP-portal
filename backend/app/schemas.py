@@ -632,3 +632,8 @@ class BulkRecordDeleteRequest(BaseModel):
     record_type: str
     ids: List[int] = []
     delete_all: bool = False
+
+
+class PortalWipeRequest(BaseModel):
+    confirm_phrase: str = "DELETE EVERYTHING"
+    keep_classes_subjects: bool = True

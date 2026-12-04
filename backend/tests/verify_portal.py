@@ -1535,6 +1535,26 @@ def run_verification():
         math_pct = client.post("/api/public/ai-assistant", json={"message": "What is 15% of 200?", "language": "en"})
         assert math_pct.status_code == 200 and "30" in math_pct.json()["reply"], math_pct.text
 
+        # 22. 1-Click Wipe All Portal Data (preserves Admin & Settings, wipes students/marks/attendance/news)
+        assert client.post("/api/admin/records/wipe-all", headers=auth_header(teacher_auth["access_token"]), json={"confirm_phrase": "DELETE EVERYTHING"}).status_code == 403
+        assert client.post("/api/admin/records/wipe-all", headers=auth_header(admin_auth["access_token"]), json={"confirm_phrase": "WRONG"}).status_code == 400
+        wipe_res = client.post(
+            "/api/admin/records/wipe-all",
+            headers=auth_header(admin_auth["access_token"]),
+            json={"confirm_phrase": "DELETE EVERYTHING", "keep_classes_subjects": True},
+        )
+        assert wipe_res.status_code == 200, wipe_res.text
+        wdata = wipe_res.json()
+        assert wdata["total_deleted"] > 0 and wdata["details"]["students"] >= 1, wdata
+
+        post_dash = client.get("/api/admin/dashboard", headers=auth_header(admin_auth["access_token"]))
+        assert post_dash.status_code == 200 and post_dash.json()["cards"]["total_students"] == 0 and post_dash.json()["cards"]["total_teachers"] == 0, post_dash.text
+        post_home = client.get("/api/public/home")
+        assert post_home.status_code == 200 and post_home.json()["stats"]["total_students"] == 0 and post_home.json()["announcements"] == [], post_home.text
+        post_overall = client.get("/api/public/overall-marksheet")
+        assert post_overall.status_code == 200, post_overall.text
+        assert client.get("/api/admin/settings", headers=auth_header(admin_auth["access_token"])).status_code == 200
+
         print("ALL_END_TO_END_PORTAL_TESTS_PASSED")
 
 

@@ -28,8 +28,10 @@ from app.models import (
     FeeReceipt,
     Mark,
     Notification,
+    OtpCode,
     Parent,
     PartnerPaperDispatch,
+    PasswordResetToken,
     Payment,
     PortalChatMessage,
     Question,
@@ -70,6 +72,7 @@ from app.schemas import (
     ParentConsentUpdate,
     PartnerAccountCreate,
     PaymentCreate,
+    PortalWipeRequest,
     PublishAllResultsRequest,
     QpdsDispatchRequest,
     QuestionPaperAdminApproveRequest,
@@ -4192,6 +4195,116 @@ def admin_delete_record_by_type(
     log_audit(db, current_user.id, "ADMIN_DELETE_RECORD", rtype, str(record_id), {"message": msg}, request)
     db.commit()
     return {"message": msg}
+
+
+@router.post("/records/wipe-all")
+def admin_wipe_all_portal_data(
+    payload: PortalWipeRequest,
+    request: Request = None,
+    current_user: User = Depends(require_roles(["admin"])),
+    db: Session = Depends(get_db),
+):
+    """
+    1-Click Master Reset: permanently delete all stored tuition dataset records
+    (students, parents, marks, attendance, latest news/circulars, exams, fees, quizzes,
+    question papers, teachers, staff, partner colleges, chat, notifications) while
+    preserving Admin login accounts, roles, and Institution Settings.
+    """
+    if (payload.confirm_phrase or "").strip().upper() != "DELETE EVERYTHING":
+        raise HTTPException(
+            status_code=400,
+            detail="Confirmation phrase mismatch. Confirm with 'DELETE EVERYTHING' to wipe all portal data.",
+        )
+
+    admin_role = db.query(Role).filter(Role.name == "admin").first()
+    admin_user_ids = (
+        [r[0] for r in db.query(User.id).filter(User.role_id == admin_role.id).all()]
+        if admin_role
+        else []
+    )
+    if current_user.id not in admin_user_ids:
+        admin_user_ids.append(current_user.id)
+
+    # Strict leaf-to-root topological deletion order for SQLite & PostgreSQL FK safety
+    delete_sequence = [
+        ("partner_dispatches", PartnerPaperDispatch),
+        ("chat_messages", PortalChatMessage),
+        ("certificates", StudentCertificate),
+        ("revaluations", RevaluationRequest),
+        ("result_approvals", ResultApproval),
+        ("marks", Mark),
+        ("student_answers", StudentAnswer),
+        ("quiz_attempts", StudentTestAttempt),
+        ("question_options", QuestionOption),
+        ("questions", Question),
+        ("question_papers", QuestionPaper),
+        ("examination_subjects", ExaminationSubject),
+        ("examinations", Examination),
+        ("fee_receipts", FeeReceipt),
+        ("payments", Payment),
+        ("fees", Fee),
+        ("student_attendance", Attendance),
+        ("student_enrollments", StudentEnrollment),
+        ("notifications", Notification),
+        ("students", Student),
+        ("parents", Parent),
+        ("teacher_salaries", TeacherSalaryPayout),
+        ("teacher_attendance", TeacherAttendance),
+        ("teacher_assignments", TeacherAssignment),
+        ("teachers", Teacher),
+        ("announcements", Announcement),
+        ("otp_codes", OtpCode),
+        ("password_reset_tokens", PasswordResetToken),
+        ("audit_logs", AuditLog),
+    ]
+    if not payload.keep_classes_subjects:
+        delete_sequence.extend(
+            [
+                ("class_subjects", ClassSubject),
+                ("subjects", Subject),
+                ("classes", SchoolClass),
+            ]
+        )
+
+    details = {}
+    total_deleted = 0
+    for key, model_cls in delete_sequence:
+        cnt = db.query(model_cls).delete(synchronize_session=False)
+        details[key] = int(cnt or 0)
+        total_deleted += int(cnt or 0)
+
+    non_admin_cnt = (
+        db.query(User)
+        .filter(User.id.notin_(admin_user_ids))
+        .delete(synchronize_session=False)
+    )
+    details["non_admin_users"] = int(non_admin_cnt or 0)
+    total_deleted += int(non_admin_cnt or 0)
+
+    # Ensure active AcademicYear exists so Admin can enroll fresh batches immediately
+    _get_current_year(db)
+    get_or_create_settings(db)
+
+    log_audit(
+        db,
+        current_user.id,
+        "ADMIN_WIPE_ALL_PORTAL_DATA",
+        "portal",
+        "all",
+        {"total_deleted": total_deleted, "keep_classes_subjects": payload.keep_classes_subjects},
+        request,
+    )
+    db.commit()
+    return {
+        "total_deleted": total_deleted,
+        "details": details,
+        "message": (
+            f"All portal tuition data deleted permanently ({total_deleted} total records wiped: "
+            f"{details.get('students', 0)} students, {details.get('marks', 0)} marks, "
+            f"{details.get('student_attendance', 0)} attendance logs, {details.get('announcements', 0)} news/circulars, "
+            f"{details.get('teachers', 0)} teachers). Admin login & settings preserved."
+        ),
+    }
 
 
 # ---------------- ADMIN <-> TEACHER SUPPORT CHAT ----------------
