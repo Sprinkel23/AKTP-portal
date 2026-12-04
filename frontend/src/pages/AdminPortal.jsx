@@ -1670,7 +1670,7 @@ export default function AdminPortal() {
                       )}
                       {p.has_uploaded_pdf && (
                         <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-900 border border-amber-300">
-                          Uploaded PDF{p.uploaded_pdf_name ? `: ${p.uploaded_pdf_name}` : ""}
+                          {p.source_mode === "IMAGE_UPLOAD" ? "Uploaded Image" : "Uploaded PDF"}{p.uploaded_pdf_name ? `: ${p.uploaded_pdf_name}` : ""}
                         </span>
                       )}
                       {p.source_mode === "TEXT_IMPORT" && (

@@ -1652,6 +1652,75 @@ def run_verification():
         adm_dl = client.get(f"/api/admin/question-papers/{adm_up_id}/pdf", headers=auth_header(admin_auth["access_token"]))
         assert adm_dl.status_code == 200 and adm_dl.content == bom_pdf, adm_dl.content[:40]
 
+        # Real 1-page PDF Upload + Real PNG Image Upload both receive Custom Watermark + Sent/DL + Confidentiality Stamps
+        import io as _io
+        from pypdf import PdfReader as _PdfReader
+        from reportlab.pdfgen import canvas as _rl_canvas
+        from PIL import Image as _PILImage
+
+        real_buf = _io.BytesIO()
+        _c = _rl_canvas.Canvas(real_buf)
+        _c.drawString(72, 750, "REAL UPLOADED PHYSICS PAPER Q1. State Gauss Law.")
+        _c.showPage()
+        _c.save()
+        real_pdf_b64 = "data:application/pdf;base64," + _b64.b64encode(real_buf.getvalue()).decode("ascii")
+        wm_pdf_up = client.post(
+            "/api/teacher/question-papers",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "title": "Watermarked Real PDF Paper",
+                "class_id": class10["id"],
+                "subject_id": math_subj["id"],
+                "duration_minutes": 60,
+                "total_marks": 40,
+                "watermark_text": "TEACHER-WM-99",
+                "source_mode": "PDF_UPLOAD",
+                "uploaded_pdf_name": "real_physics.pdf",
+                "uploaded_pdf_data": real_pdf_b64,
+                "qpds_auto_send": True,
+                "questions": [],
+            },
+        )
+        assert wm_pdf_up.status_code == 200, wm_pdf_up.text
+        wm_pdf_id = wm_pdf_up.json()["id"]
+        wm_apv = client.post(f"/api/admin/question-papers/{wm_pdf_id}/approve", headers=auth_header(admin_auth["access_token"]), json={"send_notifications": False})
+        assert wm_apv.status_code == 200
+        wm_pin = wm_apv.json()["staff_download_pin"]
+        wm_dl = client.get(f"/api/staff/question-papers/{wm_pdf_id}/pdf?pin={wm_pin}", headers=auth_header(staff_auth["access_token"]))
+        assert wm_dl.status_code == 200 and wm_dl.content.startswith(b"%PDF")
+        wm_txt = _PdfReader(_io.BytesIO(wm_dl.content)).pages[0].extract_text() or ""
+        assert "REAL UPLOADED PHYSICS PAPER" in wm_txt and "TEACHER-WM-99" in wm_txt and "Sent:" in wm_txt and "Downloaded:" in wm_txt, wm_txt
+
+        img_buf = _io.BytesIO()
+        _PILImage.new("RGB", (320, 180), (245, 248, 255)).save(img_buf, format="PNG")
+        img_b64 = "data:image/png;base64," + _b64.b64encode(img_buf.getvalue()).decode("ascii")
+        wm_img_up = client.post(
+            "/api/teacher/question-papers",
+            headers=auth_header(teacher_auth["access_token"]),
+            json={
+                "title": "Uploaded Image UKG Activity Paper",
+                "class_id": class10["id"],
+                "subject_id": math_subj["id"],
+                "duration_minutes": 45,
+                "total_marks": 25,
+                "watermark_text": "SECRET-IMG-77",
+                "source_mode": "IMAGE_UPLOAD",
+                "uploaded_pdf_name": "ukg_activity.png",
+                "uploaded_pdf_data": img_b64,
+                "qpds_auto_send": True,
+                "questions": [],
+            },
+        )
+        assert wm_img_up.status_code == 200, wm_img_up.text
+        wm_img_id = wm_img_up.json()["id"]
+        img_apv = client.post(f"/api/admin/question-papers/{wm_img_id}/approve", headers=auth_header(admin_auth["access_token"]), json={"send_notifications": False})
+        assert img_apv.status_code == 200
+        img_pin = img_apv.json()["staff_download_pin"]
+        img_dl = client.get(f"/api/staff/question-papers/{wm_img_id}/pdf?pin={img_pin}", headers=auth_header(staff_auth["access_token"]))
+        assert img_dl.status_code == 200 and img_dl.content.startswith(b"%PDF")
+        img_txt = _PdfReader(_io.BytesIO(img_dl.content)).pages[0].extract_text() or ""
+        assert "SECRET-IMG-77" in img_txt and "Sent:" in img_txt and "Downloaded:" in img_txt, img_txt
+
         # 21C. Parent Enquiry Form -> Direct WhatsApp URL + Admin Portal Inbox & Batch Credentials PDF -> Teacher Chat Share
         enq_res = client.post(
             "/api/public/contact",

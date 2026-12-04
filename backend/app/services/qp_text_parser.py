@@ -1,28 +1,54 @@
 import base64
 import re
+from datetime import timedelta, timezone
 from typing import Optional
 
 from app.services.ai_subject_engine import infer_diagram_for_topic
-from app.services.pdf_generator import generate_question_paper_pdf
+from app.services.pdf_generator import (
+    generate_question_paper_pdf,
+    generate_uploaded_image_question_paper_pdf,
+    stamp_uploaded_pdf_with_watermark,
+)
+
+_IST = timezone(timedelta(hours=5, minutes=30))
 
 
-def decode_uploaded_pdf_data(raw_data: Optional[str]) -> Optional[bytes]:
-    """Decode base64 or data-URI PDF string into verified PDF bytes."""
+def decode_uploaded_qp_asset(raw_data: Optional[str]) -> tuple[Optional[str], Optional[bytes]]:
+    """Decode base64 or data-URI PDF or Image string into (asset_kind, bytes)."""
     txt = (raw_data or "").strip()
     if not txt:
-        return None
+        return None, None
+    header = ""
     if "," in txt and txt.lower().startswith("data:"):
-        txt = txt.split(",", 1)[1].strip()
+        header, txt = txt.split(",", 1)
+        header = header.lower()
+        txt = txt.strip()
     try:
         raw_bytes = base64.b64decode(txt, validate=False)
     except Exception:
-        return None
+        return None, None
     if len(raw_bytes) < 4:
-        return None
+        return None, None
+
     pdf_idx = raw_bytes.find(b"%PDF")
-    if pdf_idx == -1 or pdf_idx > 1024:
-        return None
-    return raw_bytes[pdf_idx:]
+    if pdf_idx != -1 and pdf_idx <= 1024:
+        return "pdf", raw_bytes[pdf_idx:]
+
+    is_img_magic = (
+        raw_bytes.startswith(b"\x89PNG\r\n\x1a\n")
+        or raw_bytes.startswith(b"\xff\xd8\xff")
+        or raw_bytes.startswith(b"GIF8")
+        or (raw_bytes.startswith(b"RIFF") and b"WEBP" in raw_bytes[:16])
+    )
+    if is_img_magic or header.startswith("data:image/"):
+        return "image", raw_bytes
+    return None, None
+
+
+def decode_uploaded_pdf_data(raw_data: Optional[str]) -> Optional[bytes]:
+    """Backwards-compatible helper returning bytes for uploaded PDF (or image) assets."""
+    kind, raw_bytes = decode_uploaded_qp_asset(raw_data)
+    return raw_bytes if kind in {"pdf", "image"} else None
 
 
 def resolve_question_paper_pdf_bytes(
@@ -35,16 +61,66 @@ def resolve_question_paper_pdf_bytes(
     partner_college_name: Optional[str] = None,
     sent_at_str: Optional[str] = None,
 ) -> bytes:
-    """Return the exact uploaded PDF if provided, otherwise generate AK Tuition branded PDF."""
-    uploaded = decode_uploaded_pdf_data(getattr(qp, "uploaded_pdf_data", None))
-    if uploaded:
-        return uploaded
+    """
+    Return the Question Paper PDF across ALL 4 creation modes (Manual, Auto AI,
+    PDF/Image Upload, and Text->AK Template) with custom watermark, Sent Time,
+    Download Time, QR code & Fairness/Confidentiality stamps applied.
+    """
+    effective_sent = sent_at_str
+    if not effective_sent and getattr(qp, "qpds_sent_at", None):
+        effective_sent = qp.qpds_sent_at.replace(tzinfo=timezone.utc).astimezone(_IST).strftime("%d %b %Y, %I:%M %p IST")
+    if not effective_sent:
+        effective_sent = submitted_at_str
+
+    cls_lbl = f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else ""
+    subj_lbl = qp.subject.name if qp.subject else ""
+    subj_code = qp.subject.code if qp.subject else None
+    exam_lbl = qp.examination.name if qp.examination else qp.title
+
+    asset_kind, asset_bytes = decode_uploaded_qp_asset(getattr(qp, "uploaded_pdf_data", None))
+    if asset_kind == "pdf" and asset_bytes:
+        return stamp_uploaded_pdf_with_watermark(
+            asset_bytes,
+            watermark_text=qp.watermark_text,
+            subject_name=subj_lbl,
+            subject_code=subj_code,
+            title=qp.title,
+            total_marks=float(qp.total_marks),
+            paper_id=qp.id,
+            submitted_at_str=submitted_at_str,
+            downloaded_at_str=downloaded_at_str,
+            sent_at_str=effective_sent,
+            confidential_mode=confidential_mode,
+            partner_college_name=partner_college_name,
+        )
+    if asset_kind == "image" and asset_bytes:
+        return generate_uploaded_image_question_paper_pdf(
+            asset_bytes,
+            tuition_name=settings.tuition_name,
+            logo_path=settings.logo_path,
+            title=qp.title,
+            class_name=cls_lbl,
+            subject_name=subj_lbl,
+            duration_minutes=qp.duration_minutes,
+            total_marks=float(qp.total_marks),
+            director_name=settings.director_name,
+            watermark_text=qp.watermark_text,
+            paper_id=qp.id,
+            submitted_at_str=submitted_at_str,
+            exam_name=exam_lbl,
+            confidential_mode=confidential_mode,
+            downloaded_at_str=downloaded_at_str,
+            subject_code=subj_code,
+            partner_college_name=partner_college_name,
+            sent_at_str=effective_sent,
+        )
+
     return generate_question_paper_pdf(
         tuition_name=settings.tuition_name,
         logo_path=settings.logo_path,
         title=qp.title,
-        class_name=f"{qp.school_class.name} ({qp.school_class.section})" if qp.school_class else "",
-        subject_name=qp.subject.name if qp.subject else "",
+        class_name=cls_lbl,
+        subject_name=subj_lbl,
         duration_minutes=qp.duration_minutes,
         total_marks=float(qp.total_marks),
         instructions=qp.instructions or "",
@@ -55,12 +131,12 @@ def resolve_question_paper_pdf_bytes(
         watermark_text=qp.watermark_text,
         paper_id=qp.id,
         submitted_at_str=submitted_at_str,
-        exam_name=qp.examination.name if qp.examination else qp.title,
+        exam_name=exam_lbl,
         confidential_mode=confidential_mode,
         downloaded_at_str=downloaded_at_str,
-        subject_code=qp.subject.code if qp.subject else None,
+        subject_code=subj_code,
         partner_college_name=partner_college_name,
-        sent_at_str=sent_at_str,
+        sent_at_str=effective_sent,
         questions=[
             {
                 "question_type": q.question_type,

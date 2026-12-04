@@ -208,7 +208,12 @@ export default function AdminQuestionPaperCreator({ classes = [], subjects = [],
         total_marks: computedTotal > 0 ? computedTotal : Math.max(1, Number(qpForm.total_marks) || 50),
         watermark_text: (qpForm.watermark_text || "").trim() || "AK • EXAM",
         qpds_unlock_at: qpForm.qpds_unlock_at ? new Date(qpForm.qpds_unlock_at).toISOString() : null,
-        source_mode: qpForm.uploaded_pdf_data && creationMode === "pdf" ? "PDF_UPLOAD" : qpForm.source_mode || "MANUAL",
+        source_mode:
+          qpForm.uploaded_pdf_data && creationMode === "pdf"
+            ? qpForm.source_mode === "IMAGE_UPLOAD"
+              ? "IMAGE_UPLOAD"
+              : "PDF_UPLOAD"
+            : qpForm.source_mode || "MANUAL",
         questions: effectiveQs.map((q, i) => ({
           ...q,
           question_text: q.question_text.trim(),

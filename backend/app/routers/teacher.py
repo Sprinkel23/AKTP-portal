@@ -85,7 +85,7 @@ from app.services.notifications import (
     send_notification,
 )
 from app.services.pdf_generator import generate_answer_scheme_pdf, generate_branded_table_pdf, generate_fee_receipt_pdf, generate_overall_result_sheet_pdf, generate_question_paper_pdf, generate_salary_slip_pdf, generate_valuation_front_page_pdf, result_division
-from app.services.qp_text_parser import decode_uploaded_pdf_data, parse_question_paper_text, resolve_question_paper_pdf_bytes
+from app.services.qp_text_parser import decode_uploaded_qp_asset, parse_question_paper_text, resolve_question_paper_pdf_bytes
 
 router = APIRouter(
     prefix="/api/teacher",
@@ -1993,11 +1993,13 @@ def _save_questions_for_paper(db: Session, qp: QuestionPaper, questions_in: list
             ))
 
 
-def _normalize_source_mode(raw_mode: Optional[str], has_pdf: bool) -> str:
-    mode = (raw_mode or "").strip().upper()
-    if has_pdf:
+def _normalize_source_mode(raw_mode: Optional[str], asset_kind: Optional[str]) -> str:
+    if asset_kind == "image":
+        return "IMAGE_UPLOAD"
+    if asset_kind == "pdf":
         return "PDF_UPLOAD"
-    if mode in {"MANUAL", "AUTO", "PDF_UPLOAD", "TEXT_IMPORT"}:
+    mode = (raw_mode or "").strip().upper()
+    if mode in {"MANUAL", "AUTO", "PDF_UPLOAD", "IMAGE_UPLOAD", "TEXT_IMPORT"}:
         return mode
     return "MANUAL"
 
@@ -2012,12 +2014,13 @@ def _create_question_paper_impl(
     creator_label: str,
     auto_approve_admin: bool = False,
 ) -> dict:
-    has_valid_pdf = bool(decode_uploaded_pdf_data(payload.uploaded_pdf_data))
-    if (payload.uploaded_pdf_data or "").strip() and not has_valid_pdf:
-        raise HTTPException(status_code=400, detail="Uploaded file must be a valid PDF document (%PDF).")
+    asset_kind, asset_bytes = decode_uploaded_qp_asset(payload.uploaded_pdf_data)
+    has_valid_asset = bool(asset_bytes)
+    if (payload.uploaded_pdf_data or "").strip() and not has_valid_asset:
+        raise HTTPException(status_code=400, detail="Uploaded file must be a valid PDF or Image (PNG/JPG/WEBP).")
 
-    if not payload.questions and not has_valid_pdf:
-        raise HTTPException(status_code=400, detail="Add at least one question or upload a Question Paper PDF.")
+    if not payload.questions and not has_valid_asset:
+        raise HTTPException(status_code=400, detail="Add at least one question or upload a Question Paper PDF / Image.")
 
     if payload.questions:
         sum_marks = sum(q.marks for q in payload.questions)
@@ -2039,7 +2042,7 @@ def _create_question_paper_impl(
     now_utc = datetime.utcnow()
     qpds_sent = now_utc if (payload.qpds_auto_send or auto_approve_admin) else None
     unlock_naive = _to_naive_utc(payload.qpds_unlock_at)
-    src_mode = _normalize_source_mode(payload.source_mode, has_valid_pdf)
+    src_mode = _normalize_source_mode(payload.source_mode, asset_kind)
     clean_pdf_data = (payload.uploaded_pdf_data or "").strip() or None
     qp = QuestionPaper(
         title=payload.title.strip() or f"{subj.name} Question Paper",
@@ -2053,7 +2056,7 @@ def _create_question_paper_impl(
         evaluation_scheme=payload.evaluation_scheme,
         instructions=payload.instructions,
         watermark_text=(payload.watermark_text or "").strip() or "AK • EXAM",
-        is_online_test=False if (has_valid_pdf and not payload.questions) else payload.is_online_test,
+        is_online_test=False if (has_valid_asset and not payload.questions) else payload.is_online_test,
         is_published=payload.is_published,
         auto_evaluate_mcq=payload.auto_evaluate_mcq,
         allow_result_view=payload.allow_result_view,
@@ -2159,13 +2162,14 @@ def _update_question_paper_impl(
 ) -> dict:
     existing_pdf = bool(getattr(qp, "uploaded_pdf_data", None))
     new_pdf_raw = (payload.uploaded_pdf_data or "").strip()
-    has_new_pdf = bool(decode_uploaded_pdf_data(new_pdf_raw))
-    if new_pdf_raw and not has_new_pdf:
-        raise HTTPException(status_code=400, detail="Uploaded file must be a valid PDF document (%PDF).")
+    new_kind, new_bytes = decode_uploaded_qp_asset(new_pdf_raw)
+    has_new_asset = bool(new_bytes)
+    if new_pdf_raw and not has_new_asset:
+        raise HTTPException(status_code=400, detail="Uploaded file must be a valid PDF or Image (PNG/JPG/WEBP).")
 
-    effective_pdf = has_new_pdf or (existing_pdf and not payload.questions)
+    effective_pdf = has_new_asset or (existing_pdf and not payload.questions)
     if not payload.questions and not effective_pdf:
-        raise HTTPException(status_code=400, detail="Add at least one question or upload a Question Paper PDF.")
+        raise HTTPException(status_code=400, detail="Add at least one question or upload a Question Paper PDF / Image.")
 
     if payload.questions:
         sum_marks = sum(q.marks for q in payload.questions)
@@ -2197,12 +2201,12 @@ def _update_question_paper_impl(
     qp.allow_result_view = payload.allow_result_view
     qp.quiz_link_enabled = payload.quiz_link_enabled
     qp.qpds_unlock_at = _to_naive_utc(payload.qpds_unlock_at)
-    if has_new_pdf:
+    if has_new_asset:
         qp.uploaded_pdf_data = new_pdf_raw
-        qp.uploaded_pdf_name = (payload.uploaded_pdf_name or "").strip()[:255] or "uploaded_paper.pdf"
-        qp.source_mode = "PDF_UPLOAD"
+        qp.uploaded_pdf_name = (payload.uploaded_pdf_name or "").strip()[:255] or ("uploaded_image.png" if new_kind == "image" else "uploaded_paper.pdf")
+        qp.source_mode = "IMAGE_UPLOAD" if new_kind == "image" else "PDF_UPLOAD"
     elif payload.questions:
-        qp.source_mode = _normalize_source_mode(payload.source_mode, False)
+        qp.source_mode = _normalize_source_mode(payload.source_mode, None)
         if not payload.uploaded_pdf_data:
             qp.uploaded_pdf_data = None
             qp.uploaded_pdf_name = None

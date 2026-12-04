@@ -17,34 +17,39 @@ export default function QpImportAndModeBar({
   const modes = [
     { id: "manual", label: "1. Manual Create / Edit", hint: "Type questions & marks" },
     { id: "auto", label: "2. Automatic Create (Topic AI)", hint: "Generate from topic/type" },
-    { id: "pdf", label: "3. Upload Question Paper PDF", hint: "Direct PDF -> Admin -> Download Site" },
+    { id: "pdf", label: "3. Upload PDF or Image Paper", hint: "PDF/Image + Auto Watermark -> Admin" },
     { id: "text", label: "4. Paste QP Text (Auto Template)", hint: "Paste text -> AK Tuition PDF" },
   ];
 
-  const handlePdfPick = (file) => {
+  const handleFilePick = (file) => {
     if (!file) return;
-    const isPdf = (file.type || "").toLowerCase().includes("pdf") || file.name.toLowerCase().endsWith(".pdf");
-    if (!isPdf) {
-      notify("Please select a valid .pdf question paper file.", "error");
+    const lowerName = (file.name || "").toLowerCase();
+    const mime = (file.type || "").toLowerCase();
+    const isPdf = mime.includes("pdf") || lowerName.endsWith(".pdf");
+    const isImage = mime.startsWith("image/") || /\.(png|jpe?g|webp|gif)$/.test(lowerName);
+    if (!isPdf && !isImage) {
+      notify("Please select a valid PDF (.pdf) or Image (.png, .jpg, .jpeg, .webp) question paper file.", "error");
       return;
     }
     if (file.size > 8 * 1024 * 1024) {
-      notify("PDF file must be under 8 MB.", "error");
+      notify("Uploaded file must be under 8 MB.", "error");
       return;
     }
     const reader = new FileReader();
     reader.onload = () => {
-      const baseTitle = file.name.replace(/\.pdf$/i, "").replace(/[_-]+/g, " ").trim();
+      const baseTitle = file.name.replace(/\.(pdf|png|jpe?g|webp|gif)$/i, "").replace(/[_-]+/g, " ").trim();
       setQpForm((prev) => ({
         ...prev,
         title: (prev.title || "").trim() ? prev.title : baseTitle,
-        source_mode: "PDF_UPLOAD",
+        source_mode: isImage ? "IMAGE_UPLOAD" : "PDF_UPLOAD",
         uploaded_pdf_name: file.name,
         uploaded_pdf_data: String(reader.result || ""),
         is_online_test: false,
         questions: [],
       }));
-      notify(`Attached PDF "${file.name}". Select Class & Subject, then click Save below!`);
+      notify(
+        `Attached ${isImage ? "Image" : "PDF"} "${file.name}". Your custom watermark, Sent Time & Download Time will be stamped automatically on download!`
+      );
     };
     reader.readAsDataURL(file);
   };
@@ -93,7 +98,7 @@ export default function QpImportAndModeBar({
     <div className="space-y-3">
       <div className="bg-slate-50 border rounded-xl p-3">
         <div className="text-[11px] font-extrabold uppercase tracking-wide text-slate-600 mb-2">
-          Choose Question Paper Creation Option (Manual • Automatic AI • Upload PDF • Paste Text → AK Template)
+          Choose Question Paper Creation Option (All 4 Modes Stamp Custom Watermark, Sent Time, Download Time &amp; Fairness QR)
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
           {modes.map((m) => {
@@ -122,12 +127,12 @@ export default function QpImportAndModeBar({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h4 className="font-extrabold text-navy-900 text-sm flex items-center gap-1.5">
-                <Upload className="w-4 h-4 text-amber-700" /> Upload Question Paper PDF → Send to Admin Verification → Download Site
+                <Upload className="w-4 h-4 text-amber-700" /> Upload Question Paper PDF or Image → Custom Watermark &amp; Timestamp → Admin / Download Site
               </h4>
               <p className="text-[11px] text-slate-700 mt-0.5">
                 {isTeacher
-                  ? "Upload an existing PDF paper directly to AK Portal. It is sent to Admin for verification and, once approved, dispatched cleanly to the Staff & Affiliated College Download Sites."
-                  : "Upload any ready-made PDF question paper directly into AK Portal for immediate approval and Staff / Affiliated College Download Site dispatch."}
+                  ? "Upload any PDF or Image (.pdf, .png, .jpg) to AK Portal. It is automatically watermarked with your custom watermark, Sent Time, Download Time & Fairness stamp before Staff / Affiliated College download."
+                  : "Upload any ready-made PDF or Image (.pdf, .png, .jpg) to AK Portal with automatic Custom Watermark, Sent Time & Download Time confidentiality stamps."}
               </p>
             </div>
             {qpForm.uploaded_pdf_data && (
@@ -143,25 +148,25 @@ export default function QpImportAndModeBar({
                 }
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-red-300 text-red-700 font-bold"
               >
-                <X className="w-3.5 h-3.5" /> Remove PDF
+                <X className="w-3.5 h-3.5" /> Remove File
               </button>
             )}
           </div>
           <label className="flex flex-col items-center justify-center border-2 border-dashed border-amber-400 bg-white rounded-xl p-5 cursor-pointer hover:bg-amber-50/50">
             <FileText className="w-7 h-7 text-amber-700 mb-1" />
             <span className="font-bold text-navy-900 text-xs">
-              {qpForm.uploaded_pdf_name ? `Attached PDF: ${qpForm.uploaded_pdf_name}` : "Click to choose Question Paper PDF file (.pdf, max 8 MB)"}
+              {qpForm.uploaded_pdf_name ? `Attached File: ${qpForm.uploaded_pdf_name}` : "Click to choose Question Paper PDF or Image (.pdf, .png, .jpg, .webp — max 8 MB)"}
             </span>
             <span className="text-[11px] text-slate-500 mt-0.5">
-              Optional: you may still add digital questions below, or save ONLY the PDF directly.
+              Custom Watermark entered above is overlaid across every page alongside Sent Time &amp; Download Time.
             </span>
             <input
               type="file"
-              accept="application/pdf,.pdf"
+              accept="application/pdf,.pdf,image/png,image/jpeg,image/webp,.png,.jpg,.jpeg,.webp"
               onChange={(e) => {
                 const picked = e.target.files?.[0];
                 e.target.value = "";
-                handlePdfPick(picked);
+                handleFilePick(picked);
               }}
               className="hidden"
             />
@@ -170,13 +175,21 @@ export default function QpImportAndModeBar({
             <div className="space-y-2">
               <div className="flex items-center gap-2 text-emerald-800 bg-emerald-100 border border-emerald-300 rounded-lg px-3 py-2 font-bold">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                PDF attached ({qpForm.uploaded_pdf_name}). Preview below, pick Class &amp; Subject above, and click Save!
+                Attached ({qpForm.uploaded_pdf_name}). Preview below, enter Custom Watermark above, pick Class &amp; Subject, and click Save!
               </div>
-              <iframe
-                title="Uploaded PDF Preview"
-                src={qpForm.uploaded_pdf_data}
-                className="w-full h-72 rounded-xl border border-amber-300 bg-white"
-              />
+              {String(qpForm.uploaded_pdf_data).startsWith("data:image/") ? (
+                <img
+                  alt="Uploaded Question Paper Preview"
+                  src={qpForm.uploaded_pdf_data}
+                  className="max-h-80 mx-auto rounded-xl border border-amber-300 bg-white object-contain"
+                />
+              ) : (
+                <iframe
+                  title="Uploaded PDF Preview"
+                  src={qpForm.uploaded_pdf_data}
+                  className="w-full h-72 rounded-xl border border-amber-300 bg-white"
+                />
+              )}
             </div>
           )}
         </div>

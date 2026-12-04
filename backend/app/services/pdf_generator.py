@@ -1180,6 +1180,280 @@ def _build_question_diagram_drawing(spec: Optional[dict]) -> Optional[Drawing]:
     return None
 
 
+def _compute_qp_security_meta(
+    *,
+    paper_id: Optional[int],
+    subject_name: str,
+    subject_code: Optional[str],
+    title: str,
+    total_marks: float,
+    watermark_text: Optional[str],
+    submitted_at_str: Optional[str],
+    downloaded_at_str: Optional[str],
+    sent_at_str: Optional[str],
+    confidential_mode: bool,
+    partner_college_name: Optional[str],
+    verify_base_url: str,
+) -> dict:
+    qp_code = (subject_code or (f"AKQP-{paper_id}" if paper_id else "AKQP-DRAFT")).strip().upper()
+    subj_raw = (subject_name or watermark_text or "AKTUITION").strip().upper()
+    if "MATH" in subj_raw:
+        subj_tok = "MATH"
+    else:
+        clean_words = [w for w in subj_raw.replace("-", " ").split() if len(w) >= 2]
+        subj_tok = clean_words[0][:10] if clean_words else "AK"
+    custom_wm = (watermark_text or "").strip().upper()[:26]
+    if custom_wm and custom_wm not in {"AK • EXAM", "AKTUITION"} and custom_wm != subj_tok:
+        wm_label = f"{subj_tok} • {custom_wm}"
+    else:
+        wm_label = custom_wm or subj_tok
+
+    sub_stamp = (submitted_at_str or datetime.now().strftime("%d %b %Y %I:%M %p")).strip()
+    sent_label = (sent_at_str or sub_stamp).strip()
+    dl_stamp = (downloaded_at_str or datetime.now().strftime("%d %b %Y %I:%M %p")).strip()
+    qp_sig = _doc_signature_hash(f"{qp_code}|{title}|{total_marks}")
+    qr_url = f"{verify_base_url}?qp={paper_id or 0}&code={qp_sig}"
+    return {
+        "qp_code": qp_code,
+        "subj_tok": subj_tok,
+        "custom_wm": custom_wm,
+        "wm_label": wm_label,
+        "sub_stamp": sub_stamp,
+        "sent_label": sent_label,
+        "dl_stamp": dl_stamp,
+        "qp_sig": qp_sig,
+        "qr_url": qr_url,
+        "confidential_mode": confidential_mode,
+        "partner_college_name": partner_college_name,
+    }
+
+
+def _draw_qp_security_overlay(canvas_obj, *, page_num: int, page_w: float, page_h: float, meta: dict) -> None:
+    """Draw diagonal custom + subject watermarks, Sent/Download timestamps, QR & fairness confidentiality footer."""
+    wm_label = meta["wm_label"]
+    sent_upper = meta["sent_label"].upper()
+    dl_upper = meta["dl_stamp"].upper()
+    partner_college_name = meta.get("partner_college_name")
+    confidential_mode = meta.get("confidential_mode", False)
+    qp_code = meta["qp_code"]
+    qp_sig = meta["qp_sig"]
+    qr_url = meta["qr_url"]
+
+    canvas_obj.saveState()
+    canvas_obj.translate(page_w / 2.0, page_h / 2.0)
+    canvas_obj.rotate(38)
+    wm_color = colors.Color(0.28, 0.33, 0.42)
+    canvas_obj.setFillColor(wm_color)
+    try:
+        canvas_obj.setFillAlpha(0.15)
+    except Exception:
+        canvas_obj.setFillColor(colors.HexColor("#CBD5E1"))
+
+    ak_subj_band = f"- AK - {wm_label} - AK - {wm_label} -"
+    ak_custom_band = f"- CONFIDENTIAL - {meta['custom_wm'] or wm_label} - FAIR EXAM -"
+    if partner_college_name:
+        partner_tag = partner_college_name.strip().upper()[:24]
+        sent_band = f"AK TUITION -> {partner_tag}  |  SENT: {sent_upper}"
+        dl_band = f"REGISTERED DOWNLOAD: {dl_upper}"
+    else:
+        sent_band = f"AK TUITION • CONFIDENTIAL   SENT: {sent_upper}"
+        dl_band = f"{'CONFIDENTIAL' if confidential_mode else 'AK PORTAL'}  •  DOWNLOADED: {dl_upper}"
+
+    canvas_obj.setFont("Helvetica-Bold", 17)
+    canvas_obj.drawCentredString(0, 96 * mm, ak_subj_band)
+
+    canvas_obj.setFont("Helvetica-Bold", 13)
+    canvas_obj.drawCentredString(0, 56 * mm, sent_band)
+
+    canvas_obj.setFont("Helvetica-Bold", 17)
+    canvas_obj.drawCentredString(0, 18 * mm, ak_custom_band)
+
+    canvas_obj.setFont("Helvetica-Bold", 17)
+    canvas_obj.drawCentredString(0, -20 * mm, ak_subj_band)
+
+    canvas_obj.setFont("Helvetica-Bold", 13)
+    canvas_obj.drawCentredString(0, -58 * mm, dl_band)
+
+    canvas_obj.setFont("Helvetica-Bold", 17)
+    canvas_obj.drawCentredString(0, -96 * mm, ak_custom_band)
+    canvas_obj.restoreState()
+
+    # Crisp QR Code & Fairness / Sent-Download Footer
+    canvas_obj.saveState()
+    qr_widget = QrCodeWidget(qr_url)
+    qbounds = qr_widget.getBounds()
+    qw = qbounds[2] - qbounds[0]
+    qh = qbounds[3] - qbounds[1]
+    qr_size = 14.5 * mm
+    d = Drawing(qr_size, qr_size, transform=[qr_size / qw, 0, 0, qr_size / qh, 0, 0])
+    d.add(qr_widget)
+    renderPDF.draw(d, canvas_obj, page_w - 30.5 * mm, 6.5 * mm)
+
+    canvas_obj.setStrokeColor(colors.HexColor("#CBD5E1"))
+    canvas_obj.setLineWidth(0.6)
+    canvas_obj.line(16 * mm, 22 * mm, page_w - 33 * mm, 22 * mm)
+    canvas_obj.setFillColor(SLATE)
+    canvas_obj.setFont("Times-Roman", 8.5)
+    canvas_obj.drawCentredString(page_w / 2.0, 16.5 * mm, f"— Page {page_num} —")
+    canvas_obj.setFillColor(MUTED)
+    canvas_obj.setFont("Helvetica", 6.8)
+    if partner_college_name:
+        canvas_obj.drawString(16 * mm, 11.8 * mm, f"AK Tuition -> {partner_college_name[:34]}  |  Ref: {qp_code}-{qp_sig}  |  Watermark: {wm_label[:24]}")
+        canvas_obj.drawString(16 * mm, 7.6 * mm, f"FAIR EXAM CONFIDENTIAL  |  Sent: {meta['sent_label']}  |  Downloaded: {meta['dl_stamp']}")
+    else:
+        canvas_obj.drawString(16 * mm, 11.8 * mm, f"AK Tuition Verified Paper  |  Ref: {qp_code}-{qp_sig}  |  Watermark: {wm_label[:26]}")
+        canvas_obj.drawString(16 * mm, 7.6 * mm, f"CONFIDENTIAL • Sent: {meta['sent_label']}  |  Downloaded: {meta['dl_stamp']}  |  Scan QR to verify")
+    canvas_obj.restoreState()
+
+
+def stamp_uploaded_pdf_with_watermark(
+    raw_pdf_bytes: bytes,
+    *,
+    watermark_text: Optional[str] = None,
+    subject_name: str = "",
+    subject_code: Optional[str] = None,
+    title: str = "Question Paper",
+    total_marks: float = 50,
+    paper_id: Optional[int] = None,
+    submitted_at_str: Optional[str] = None,
+    downloaded_at_str: Optional[str] = None,
+    sent_at_str: Optional[str] = None,
+    confidential_mode: bool = False,
+    partner_college_name: Optional[str] = None,
+    verify_base_url: str = "https://aktp-portal.netlify.app/verify",
+) -> bytes:
+    """Stamp custom watermark, Sent time, Download time, QR & confidentiality footer on every page of an uploaded PDF."""
+    try:
+        from pypdf import PdfReader, PdfWriter
+
+        reader = PdfReader(io.BytesIO(raw_pdf_bytes))
+        if len(reader.pages) == 0:
+            return raw_pdf_bytes
+        meta = _compute_qp_security_meta(
+            paper_id=paper_id,
+            subject_name=subject_name,
+            subject_code=subject_code,
+            title=title,
+            total_marks=total_marks,
+            watermark_text=watermark_text,
+            submitted_at_str=submitted_at_str,
+            downloaded_at_str=downloaded_at_str,
+            sent_at_str=sent_at_str,
+            confidential_mode=confidential_mode,
+            partner_college_name=partner_college_name,
+            verify_base_url=verify_base_url,
+        )
+        writer = PdfWriter()
+        for page_num, src_page in enumerate(reader.pages, start=1):
+            page = writer.add_page(src_page)
+            pw = float(page.mediabox.width) or A4[0]
+            ph = float(page.mediabox.height) or A4[1]
+            ov_buf = io.BytesIO()
+            c = canvas.Canvas(ov_buf, pagesize=(pw, ph))
+            _draw_qp_security_overlay(c, page_num=page_num, page_w=pw, page_h=ph, meta=meta)
+            c.save()
+            ov_reader = PdfReader(io.BytesIO(ov_buf.getvalue()))
+            page.merge_page(ov_reader.pages[0])
+        out_buf = io.BytesIO()
+        writer.write(out_buf)
+        return out_buf.getvalue()
+    except Exception:
+        return raw_pdf_bytes
+
+
+def generate_uploaded_image_question_paper_pdf(
+    img_bytes: bytes,
+    *,
+    tuition_name: str,
+    logo_path: Optional[str],
+    title: str,
+    class_name: str,
+    subject_name: str,
+    duration_minutes: int,
+    total_marks: float,
+    director_name: str = "G. Akash, B.E.",
+    watermark_text: Optional[str] = None,
+    paper_id: Optional[int] = None,
+    submitted_at_str: Optional[str] = None,
+    exam_name: Optional[str] = None,
+    confidential_mode: bool = False,
+    downloaded_at_str: Optional[str] = None,
+    verify_base_url: str = "https://aktp-portal.netlify.app/verify",
+    subject_code: Optional[str] = None,
+    partner_college_name: Optional[str] = None,
+    sent_at_str: Optional[str] = None,
+) -> bytes:
+    """Wrap an uploaded Question Paper image into an A4 AK Tuition PDF stamped with watermarks & Sent/DL timestamps."""
+    from PIL import Image as PILImage
+    from reportlab.lib.utils import ImageReader
+
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=A4)
+    pw, ph = A4
+
+    meta = _compute_qp_security_meta(
+        paper_id=paper_id,
+        subject_name=subject_name,
+        subject_code=subject_code,
+        title=title,
+        total_marks=total_marks,
+        watermark_text=watermark_text,
+        submitted_at_str=submitted_at_str,
+        downloaded_at_str=downloaded_at_str,
+        sent_at_str=sent_at_str,
+        confidential_mode=confidential_mode,
+        partner_college_name=partner_college_name,
+        verify_base_url=verify_base_url,
+    )
+
+    # Top AK Tuition Header Bar
+    c.setFillColor(NAVY)
+    c.rect(14 * mm, ph - 34 * mm, pw - 28 * mm, 20 * mm, fill=1, stroke=0)
+    c.setFillColor(GOLD)
+    c.setFont("Helvetica-Bold", 11)
+    c.drawCentredString(pw / 2.0, ph - 20.5 * mm, f"{tuition_name.upper()} — OFFICIAL QUESTION PAPER")
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 8.8)
+    c.drawCentredString(
+        pw / 2.0,
+        ph - 26.2 * mm,
+        f"{class_name} | {subject_name} ({meta['qp_code']}) | {exam_name or title}",
+    )
+    c.setFont("Helvetica", 7.8)
+    c.drawCentredString(
+        pw / 2.0,
+        ph - 31.2 * mm,
+        f"Duration: {duration_minutes} Mins | Max Marks: {int(total_marks) if float(total_marks).is_integer() else total_marks} | Sent: {meta['sent_label']} | DL: {meta['dl_stamp']}",
+    )
+
+    # Render uploaded image centered cleanly in page body
+    pil_img = PILImage.open(io.BytesIO(img_bytes))
+    if pil_img.mode not in ("RGB", "RGBA"):
+        pil_img = pil_img.convert("RGB")
+    elif pil_img.mode == "RGBA":
+        bg = PILImage.new("RGB", pil_img.size, (255, 255, 255))
+        bg.paste(pil_img, mask=pil_img.split()[3])
+        pil_img = bg
+    norm_buf = io.BytesIO()
+    pil_img.save(norm_buf, format="PNG")
+    norm_buf.seek(0)
+    iw, ih = pil_img.size
+
+    box_w = pw - 28 * mm
+    box_h = ph - 64 * mm
+    scale = min(box_w / max(iw, 1), box_h / max(ih, 1))
+    draw_w = iw * scale
+    draw_h = ih * scale
+    draw_x = (pw - draw_w) / 2.0
+    draw_y = 26 * mm + (box_h - draw_h) / 2.0
+    c.drawImage(ImageReader(norm_buf), draw_x, draw_y, width=draw_w, height=draw_h, preserveAspectRatio=True)
+
+    _draw_qp_security_overlay(c, page_num=1, page_w=pw, page_h=ph, meta=meta)
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
 def generate_question_paper_pdf(
     *,
     tuition_name: str,
@@ -1465,91 +1739,30 @@ def generate_question_paper_pdf(
     q_tbl.setStyle(TableStyle(table_styles))
     story.append(q_tbl)
 
-    # 7. Subject + AK Light Translucent Diagonal Watermark (VTU Reference Style - Never Dark/Opaque)
-    subj_raw = (subject_name or watermark_text or "AKTUITION").strip().upper()
-    if "MATH" in subj_raw:
-        subj_tok = "MATH"
-    else:
-        clean_words = [w for w in subj_raw.replace("-", " ").split() if len(w) >= 2]
-        subj_tok = clean_words[0][:8] if clean_words else "AK"
-    custom_wm = (watermark_text or "").strip().upper()
-    if custom_wm and custom_wm not in {"AK • EXAM", "AKTUITION"} and custom_wm != subj_tok:
-        subj_tok = f"{subj_tok} • {custom_wm[:12]}"
-
-    sub_wm_stamp = sub_stamp.upper()
-    dl_stamp = (downloaded_at_str or datetime.now().strftime("%d %b %Y %I:%M %p")).strip().upper()
-    qp_sig = _doc_signature_hash(f"{qp_code}|{title}|{total_marks}")
-    qr_url = f"{verify_base_url}?qp={paper_id or 0}&code={qp_sig}"
+    # 7. Subject + Teacher Custom Watermark + Sent/Download Timestamps & Fairness/Confidentiality Stamp
+    sec_meta = _compute_qp_security_meta(
+        paper_id=paper_id,
+        subject_name=subject_name,
+        subject_code=subject_code,
+        title=title,
+        total_marks=total_marks,
+        watermark_text=watermark_text,
+        submitted_at_str=sub_stamp,
+        downloaded_at_str=downloaded_at_str,
+        sent_at_str=sent_at_str,
+        confidential_mode=confidential_mode,
+        partner_college_name=partner_college_name,
+        verify_base_url=verify_base_url,
+    )
 
     def _draw_qp_watermark(canvas_obj, _doc):
-        canvas_obj.saveState()
-        # VTU-style subtle light translucent slate/grey watermark so text remains sharp and easy to read
-        canvas_obj.translate(A4[0] / 2.0, A4[1] / 2.0)
-        canvas_obj.rotate(38)
-        wm_color = colors.Color(0.28, 0.33, 0.42)
-        canvas_obj.setFillColor(wm_color)
-        try:
-            canvas_obj.setFillAlpha(0.14)
-        except Exception:
-            canvas_obj.setFillColor(colors.HexColor("#CBD5E1"))
-
-        ak_subj_band = f"- AK - {subj_tok} - AK - {subj_tok} - AK - {subj_tok} - AK -"
-        ak_only_band = "- AK - AK - AK - AK - AK - AK - AK - AK - AK -"
-        if partner_college_name:
-            partner_tag = partner_college_name.strip().upper()[:24]
-            sent_label = (sent_at_str or sub_wm_stamp).strip().upper()
-            sent_band = f"AK TUITION  ->  {partner_tag}   |   SENT: {sent_label}"
-            dl_band = f"REGISTERED DOWNLOAD: {dl_stamp}"
-        else:
-            sent_band = f"AKTUITION   SENT: {sub_wm_stamp}"
-            dl_band = f"CONFIDENTIAL  •  DL: {dl_stamp}" if confidential_mode else f"AK   DL: {dl_stamp}"
-
-        canvas_obj.setFont("Helvetica-Bold", 19)
-        canvas_obj.drawCentredString(0, 96 * mm, ak_subj_band)
-
-        canvas_obj.setFont("Helvetica-Bold", 13.5 if partner_college_name else 15.5)
-        canvas_obj.drawCentredString(0, 56 * mm, sent_band)
-
-        canvas_obj.setFont("Helvetica-Bold", 19)
-        canvas_obj.drawCentredString(0, 18 * mm, ak_only_band)
-
-        canvas_obj.setFont("Helvetica-Bold", 19)
-        canvas_obj.drawCentredString(0, -20 * mm, ak_subj_band)
-
-        canvas_obj.setFont("Helvetica-Bold", 14 if partner_college_name else 15)
-        canvas_obj.drawCentredString(0, -58 * mm, dl_band)
-
-        canvas_obj.setFont("Helvetica-Bold", 19)
-        canvas_obj.drawCentredString(0, -96 * mm, ak_only_band)
-        canvas_obj.restoreState()
-
-        # Crisp QR Code & Page Number Footer
-        canvas_obj.saveState()
-        qr_widget = QrCodeWidget(qr_url)
-        qbounds = qr_widget.getBounds()
-        qw = qbounds[2] - qbounds[0]
-        qh = qbounds[3] - qbounds[1]
-        qr_size = 14.5 * mm
-        d = Drawing(qr_size, qr_size, transform=[qr_size / qw, 0, 0, qr_size / qh, 0, 0])
-        d.add(qr_widget)
-        renderPDF.draw(d, canvas_obj, A4[0] - 30.5 * mm, 6.5 * mm)
-
-        canvas_obj.setStrokeColor(colors.HexColor("#CBD5E1"))
-        canvas_obj.setLineWidth(0.6)
-        canvas_obj.line(16 * mm, 22 * mm, A4[0] - 33 * mm, 22 * mm)
-        canvas_obj.setFillColor(SLATE)
-        canvas_obj.setFont("Times-Roman", 8.5)
-        canvas_obj.drawCentredString(A4[0] / 2.0, 16.5 * mm, f"— Page {_doc.page} —")
-        canvas_obj.setFillColor(MUTED)
-        canvas_obj.setFont("Helvetica", 7)
-        if partner_college_name:
-            sent_label = (sent_at_str or sub_stamp).strip()
-            canvas_obj.drawString(16 * mm, 11.5 * mm, f"AK Tuition -> {partner_college_name[:34]}  |  Ref: {qp_code}-{qp_sig}")
-            canvas_obj.drawString(16 * mm, 7.5 * mm, f"Sent: {sent_label}  |  Downloaded: {dl_stamp}")
-        else:
-            canvas_obj.drawString(16 * mm, 11.5 * mm, f"AK Tuition Verified Question Paper  |  Ref: {qp_code}-{qp_sig}  |  Subject: {subj_tok}")
-            canvas_obj.drawString(16 * mm, 7.5 * mm, f"Scan QR on this page to verify authenticity ({qr_url})")
-        canvas_obj.restoreState()
+        _draw_qp_security_overlay(
+            canvas_obj,
+            page_num=_doc.page,
+            page_w=A4[0],
+            page_h=A4[1],
+            meta=sec_meta,
+        )
 
     doc.build(story, onFirstPage=_draw_qp_watermark, onLaterPages=_draw_qp_watermark)
     return buf.getvalue()

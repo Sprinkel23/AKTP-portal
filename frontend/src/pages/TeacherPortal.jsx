@@ -1792,7 +1792,12 @@ export default function TeacherPortal() {
                   total_marks: computedTotal > 0 ? computedTotal : Math.max(1, Number(qpForm.total_marks) || 50),
                   watermark_text: (qpForm.watermark_text || "").trim() || "AK • EXAM",
                   qpds_unlock_at: qpForm.qpds_unlock_at ? new Date(qpForm.qpds_unlock_at).toISOString() : null,
-                  source_mode: qpForm.uploaded_pdf_data && qpCreationMode === "pdf" ? "PDF_UPLOAD" : qpForm.source_mode || "MANUAL",
+                  source_mode:
+                    qpForm.uploaded_pdf_data && qpCreationMode === "pdf"
+                      ? qpForm.source_mode === "IMAGE_UPLOAD"
+                        ? "IMAGE_UPLOAD"
+                        : "PDF_UPLOAD"
+                      : qpForm.source_mode || "MANUAL",
                   questions: effectiveQs.map((q, i) => ({
                     ...q,
                     question_text: q.question_text.trim(),
@@ -2361,7 +2366,7 @@ export default function TeacherPortal() {
                     </span>
                     {p.has_uploaded_pdf && (
                       <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300">
-                        Uploaded PDF{p.uploaded_pdf_name ? `: ${p.uploaded_pdf_name}` : ""}
+                        {p.source_mode === "IMAGE_UPLOAD" ? "Uploaded Image" : "Uploaded PDF"}{p.uploaded_pdf_name ? `: ${p.uploaded_pdf_name}` : ""}
                       </span>
                     )}
                     {p.source_mode === "TEXT_IMPORT" && (
